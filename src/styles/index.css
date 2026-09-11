@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-cream text-ink font-body;
+  }
+  h1, h2, h3, h4 {
+    @apply font-display;
+  }
+  :focus-visible {
+    outline: 3px solid #F4884A;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .container-page {
+    @apply max-w-6xl mx-auto px-4 sm:px-6;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-coral-500 text-white font-display font-semibold px-5 py-2.5 transition hover:bg-coral-600 hover:scale-[1.03] active:scale-95 disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-ink/10 bg-white text-ink font-display font-semibold px-5 py-2.5 transition hover:border-coral-400 hover:scale-[1.03] active:scale-95;
+  }
+  .btn-whatsapp {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-mint-500 text-white font-display font-semibold px-4 py-2 text-sm transition hover:bg-mint-600 hover:scale-[1.03] active:scale-95;
+  }
+  .input-field {
+    @apply w-full rounded-2xl border-2 border-ink/10 bg-white px-4 py-2.5 font-body text-ink placeholder:text-ink/40 transition focus:border-coral-400;
+  }
+  .card {
+    @apply bg-white rounded-3xl border border-ink/5 shadow-[0_6px_24px_-12px_rgba(46,42,38,0.25)];
+  }
+}
