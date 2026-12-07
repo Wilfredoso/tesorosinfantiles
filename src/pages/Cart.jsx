@@ -5,11 +5,15 @@ import { useCart } from '../context/CartContext.jsx'
 import CartItemRow from '../components/Cart/CartItemRow.jsx'
 import WhatsappButton from '../components/UI/WhatsappButton.jsx'
 import EmptyState from '../components/UI/EmptyState.jsx'
-import { formatBs, cartMessage } from '../lib/whatsapp.js'
+import { formatBs, buildCartWhatsAppMessage } from '../lib/whatsapp.js'
+import { useCartRevalidation } from '../hooks/useCartRevalidation.js'
+import CartNotice from '../components/Cart/CartNotice.jsx'
 
 export default function Cart() {
-  const { items, totalPrice, clearCart } = useCart()
+  const { items, totalPrice, clearCart, cartKey } = useCart()
   const navigate = useNavigate()
+  // Al abrir el carrito se revalidan precios de oferta/promoción, stock y disponibilidad
+  const reval = useCartRevalidation({ auto: true })
 
   if (!items.length) {
     return (
@@ -28,13 +32,20 @@ export default function Cart() {
   }
 
   return (
-    <div className="container-page py-10">
-      <h1 className="font-display font-bold text-3xl mb-8">Tu carrito</h1>
+    <div className="container-page py-6 sm:py-10">
+      <h1 className="font-display font-bold text-2xl sm:text-3xl mb-6 sm:mb-8">Tu carrito</h1>
 
-      <div className="grid md:grid-cols-[1fr_320px] gap-8">
-        <div className="card p-4 sm:p-6">
+      <CartNotice
+        changes={reval.changes}
+        blocked={reval.blocked}
+        verifyFailed={reval.verifyFailed}
+        onDismiss={reval.dismiss}
+      />
+
+      <div className="grid md:grid-cols-[minmax(0,1fr)_320px] gap-6 md:gap-8">
+        <div className="card p-4 sm:p-6 min-w-0">
           {items.map((item) => (
-            <CartItemRow key={`${item.id}-${item.variant}`} item={item} />
+            <CartItemRow key={cartKey(item)} item={item} />
           ))}
           <button
             onClick={clearCart}
@@ -44,7 +55,7 @@ export default function Cart() {
           </button>
         </div>
 
-        <aside className="card p-6 h-fit space-y-4">
+        <aside className="card p-5 sm:p-6 h-fit space-y-4 md:sticky md:top-24">
           <h2 className="font-display font-semibold text-lg">Resumen</h2>
           <div className="flex justify-between text-sm text-ink/60">
             <span>Subtotal</span>
@@ -55,13 +66,21 @@ export default function Cart() {
             <span className="text-coral-600">{formatBs(totalPrice)}</span>
           </div>
 
-          <button onClick={() => navigate('/pedido')} className="btn-primary w-full">
+          <button
+            onClick={() => navigate('/pedido')}
+            disabled={reval.blocked.length > 0}
+            className="btn-primary w-full"
+          >
             Continuar con el pedido <ArrowRight size={16} />
           </button>
 
-          <WhatsappButton message={cartMessage(items, totalPrice)} className="w-full">
-            Enviar carrito por WhatsApp
-          </WhatsappButton>
+          {reval.blocked.length > 0 ? (
+            <p className="text-xs text-ink/60">Quita los productos no disponibles para continuar.</p>
+          ) : (
+            <WhatsappButton message={buildCartWhatsAppMessage(items, totalPrice)} className="w-full">
+              Enviar carrito por WhatsApp
+            </WhatsappButton>
+          )}
         </aside>
       </div>
     </div>

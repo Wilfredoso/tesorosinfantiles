@@ -10,14 +10,15 @@ const OPTIONS = [
 export default function DeliveryMethodSelector({ value, onChange }) {
   return (
     <div>
-      <label className="text-sm font-bold mb-3 block">Método de entrega</label>
-      <div className="grid sm:grid-cols-2 gap-3">
+      <p id="delivery-method-label" className="text-sm font-bold mb-3">Método de entrega</p>
+      <div role="group" aria-labelledby="delivery-method-label" className="grid sm:grid-cols-2 gap-3">
         {OPTIONS.map((opt) => {
           const selected = value === opt.value
           return (
             <button
               key={opt.value}
               type="button"
+              aria-pressed={selected}
               onClick={() => onChange(opt.value)}
               className={`flex flex-col items-center gap-2 rounded-2xl border-2 px-4 py-6 text-center transition ${
                 selected

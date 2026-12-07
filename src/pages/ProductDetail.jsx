@@ -1,32 +1,67 @@
 import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Minus, Plus } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Minus, Plus } from 'lucide-react'
 import { useProduct, useProducts } from '../hooks/useProducts.js'
-import { formatBs, productDetailMessage } from '../lib/whatsapp.js'
+import { buildProductWhatsAppMessage } from '../lib/whatsapp.js'
 import { formatAgeGroups } from '../lib/ageGroups.js'
+import { parseVariants } from '../lib/variants.js'
+import PriceDisplay from '../components/UI/PriceDisplay.jsx'
+import { getPricing } from '../lib/pricing.js'
+import { useNow } from '../hooks/useNow.js'
 import StockBadge from '../components/UI/StockBadge.jsx'
 import ConditionBadge from '../components/UI/ConditionBadge.jsx'
+import ProductDimensions from '../components/UI/ProductDimensions.jsx'
+import { badgeLabelFor } from '../lib/productDetails.js'
 import CartIcon from '../components/UI/CartIcon.jsx'
 import ImageCarousel from '../components/Product/ImageCarousel.jsx'
 import ProductGrid from '../components/Product/ProductGrid.jsx'
 import WhatsappButton from '../components/UI/WhatsappButton.jsx'
 import Spinner from '../components/UI/Spinner.jsx'
 import { useCart } from '../context/CartContext.jsx'
+import { categorySlug } from '../lib/categories.js'
+import { availableToAdd, clampQuantity } from '../lib/quantity.js'
+import { productUnitsInCart } from '../lib/cartStock.js'
+import { catalogReturnTarget, readCatalogSnapshot, rememberOpenedProduct } from '../lib/catalogNav.js'
 
 export default function ProductDetail() {
   const { id } = useParams()
   const { product, loading } = useProduct(id)
   const { products: related } = useProducts()
-  const { addItem } = useCart()
+  const { addItem, items } = useCart()
 
   const [variant, setVariant] = useState('')
   const [quantity, setQuantity] = useState(1)
+  const [qtyText, setQtyText] = useState('1') // lo que se está escribiendo en el campo de cantidad
+  const now = useNow()
 
   useEffect(() => {
     setQuantity(1)
+    setQtyText('1')
     setVariant('')
+    rememberOpenedProduct(id) // V7-3b: al volver, la Tienda muestra este producto
   }, [id])
+
+  // V7-3/V7-3b: unidades que aún se pueden agregar. El stock se comparte entre TODAS las variantes del
+  // producto (mismo límite que aplica CartContext), así el aviso «agregado» nunca miente.
+  const inCart = product ? productUnitsInCart(items, product.id) : 0
+  const available = product ? availableToAdd(product.stock, inCart) : 0
+
+  // Si lo disponible baja (se agregó al carrito, cambió la variante o el stock), la cantidad se ajusta
+  useEffect(() => {
+    if (!product) return
+    const next = available > 0 ? Math.min(Math.max(1, quantity), available) : 1
+    if (next !== quantity) {
+      setQuantity(next)
+      setQtyText(String(next))
+    }
+  }, [available, product]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setQty = (n) => {
+    const v = clampQuantity(n, available) || 1
+    setQuantity(v)
+    setQtyText(String(v))
+  }
 
   if (loading) return <Spinner />
   if (!product) {
@@ -38,24 +73,56 @@ export default function ProductDetail() {
     )
   }
 
-  const variantOptions = product.variant ? product.variant.split(',').map((v) => v.trim()) : []
-  const productUrl = typeof window !== 'undefined' ? window.location.href : ''
+  const variantOptions = parseVariants(product.variant)
+  const pricing = getPricing(product, now)
+
+  const soldOut = product.stock <= 0
+  const allInCart = !soldOut && available === 0
 
   const handleAdd = () => {
     if (variantOptions.length && !variant) {
       toast.error('Selecciona una variante')
       return
     }
-    addItem(product, quantity, variant || null)
+    if (available <= 0) {
+      toast.error(soldOut ? 'Producto sin stock' : 'Ya tienes en el carrito todo el stock disponible')
+      return
+    }
+    const qty = clampQuantity(qtyText, available) // por si se pulsa el botón sin salir del campo
+    addItem(product, qty, variant || null)
     toast.success(`${product.name} agregado al carrito`)
   }
 
   const relatedProducts = related
-    .filter((p) => p.id !== product.id && p.category?.id === product.category?.id)
+    .filter((p) => p.id !== product.id && product.category?.id && p.category?.id === product.category.id)
     .slice(0, 4)
+
+  const catSlug = categorySlug(product.category)
+  // V7-3b: vuelve a la Tienda tal como estaba (página, filtros, orden, búsqueda) antes de abrir el producto
+  const backToCatalog = catalogReturnTarget(readCatalogSnapshot(), product.id)
 
   return (
     <div className="container-page py-10">
+      {/* V7-3: ruta de navegación (mismo estilo que la Tienda) y regreso al catálogo */}
+      <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <nav aria-label="Ruta de navegación" data-testid="product-breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink/55">
+          <Link to="/" className="hover:text-coral-700 hover:underline">Inicio</Link>
+          <ChevronRight size={12} aria-hidden="true" />
+          <Link to="/tienda" className="hover:text-coral-700 hover:underline">Tienda</Link>
+          {product.category?.name && catSlug && (
+            <>
+              <ChevronRight size={12} aria-hidden="true" />
+              <Link to={`/tienda?categoria=${catSlug}`} className="hover:text-coral-700 hover:underline">{product.category.name}</Link>
+            </>
+          )}
+          <ChevronRight size={12} aria-hidden="true" />
+          <span className="max-w-[16rem] truncate font-semibold text-ink/70" aria-current="page">{product.name}</span>
+        </nav>
+        <Link to={backToCatalog.to} state={backToCatalog.state} data-testid="back-to-catalog" className="inline-flex items-center gap-1.5 self-start text-sm font-semibold text-navy-500 hover:text-coral-700 hover:underline">
+          <ArrowLeft size={16} aria-hidden="true" /> Regresar al catálogo
+        </Link>
+      </div>
+
       <div className="grid md:grid-cols-2 gap-10">
         <ImageCarousel images={product.images} alt={product.name} />
 
@@ -67,18 +134,17 @@ export default function ProductDetail() {
           )}
           <div className="flex items-center gap-2 mt-3 flex-wrap">
             <h1 className="font-display font-bold text-3xl">{product.name}</h1>
-            <ConditionBadge condition={product.condition} />
+            <ConditionBadge condition={pricing.badgeCondition} label={badgeLabelFor(product, pricing.badgeCondition)} />
           </div>
-          <p className="font-display font-bold text-2xl text-coral-600 mt-2">
-            {formatBs(product.price)}
-          </p>
+          <PriceDisplay pricing={pricing} size="detail" className="mt-2" />
           <p className="text-ink/60 mt-4 leading-relaxed">{product.description}</p>
 
           <p className="text-ink/50 text-sm font-semibold mt-3">
             Edad recomendada: {formatAgeGroups(product.age_groups)}
           </p>
-          <div className="mt-2">
+          <div className="mt-2 flex flex-col items-start gap-1.5">
             <StockBadge stock={product.stock} />
+            <ProductDimensions product={product} label="Dimensiones" className="!text-sm" />
           </div>
 
           {variantOptions.length > 0 && (
@@ -102,36 +168,72 @@ export default function ProductDetail() {
             </div>
           )}
 
-          <div className="mt-6 flex items-center gap-4">
-            <div className="flex items-center gap-3 rounded-full border border-ink/10 px-3 py-2">
-              <button
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                disabled={quantity <= 1}
-                className="h-7 w-7 flex items-center justify-center rounded-full hover:bg-ink/5 disabled:opacity-30"
-              >
-                <Minus size={14} />
-              </button>
-              <span className="w-6 text-center font-bold">{quantity}</span>
-              <button
-                onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
-                disabled={quantity >= product.stock}
-                className="h-7 w-7 flex items-center justify-center rounded-full hover:bg-ink/5 disabled:opacity-30"
-              >
-                <Plus size={14} />
+          {/* V7-3: cantidad + «Agregar al carrito» (acción principal) y consulta por WhatsApp (secundaria) */}
+          <div className="mt-6 rounded-3xl border border-ink/10 bg-white p-4 sm:p-5" data-testid="purchase-panel">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div role="group" aria-labelledby="qty-label" className="shrink-0">
+                <span id="qty-label" className="mb-1.5 block text-sm font-bold text-ink/80">Cantidad</span>
+                <div className="flex items-center gap-1 rounded-full border-2 border-ink/10 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setQty(quantity - 1)}
+                    disabled={available <= 0 || quantity <= 1}
+                    aria-label="Disminuir cantidad"
+                    className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-ink/5 disabled:opacity-30"
+                  >
+                    <Minus size={16} aria-hidden="true" />
+                  </button>
+                  <input
+                    id="qty-input"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={Math.max(1, available)}
+                    step={1}
+                    value={available > 0 ? qtyText : ''}
+                    placeholder={available > 0 ? undefined : '0'}
+                    disabled={available <= 0}
+                    aria-labelledby="qty-label"
+                    aria-describedby="qty-help"
+                    onChange={(e) => setQtyText(e.target.value)}
+                    onBlur={() => setQty(qtyText)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        setQty(qtyText)
+                      }
+                    }}
+                    className="h-10 w-14 rounded-xl border-0 bg-transparent text-center text-base font-bold outline-none focus:ring-2 focus:ring-coral-400 disabled:text-ink/30 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQty(quantity + 1)}
+                    disabled={available <= 0 || quantity >= available}
+                    aria-label="Aumentar cantidad"
+                    className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-ink/5 disabled:opacity-30"
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <button type="button" onClick={handleAdd} disabled={available <= 0} className="btn-primary min-h-[3rem] w-full sm:flex-1">
+                <CartIcon size={17} /> Agregar al carrito
               </button>
             </div>
 
-            <button onClick={handleAdd} disabled={product.stock <= 0} className="btn-primary flex-1">
-              <CartIcon size={17} /> Agregar al carrito
-            </button>
-          </div>
+            <p id="qty-help" className="mt-2 text-xs text-ink/55" aria-live="polite">
+              {soldOut
+                ? 'Este producto no tiene stock por ahora.'
+                : allInCart
+                  ? <>Ya tienes en el carrito todo el stock disponible ({inCart}). <Link to="/carrito" className="font-semibold text-coral-700 underline">Ver carrito</Link></>
+                  : `Puedes agregar de 1 a ${available}${inCart ? ` (ya tienes ${inCart} en el carrito${variantOptions.length ? ', sumando todas las variantes' : ''})` : ''}.`}
+            </p>
 
-          <WhatsappButton
-            message={productDetailMessage(product, productUrl)}
-            className="w-full mt-3"
-          >
-            Consultar este producto por WhatsApp
-          </WhatsappButton>
+            <WhatsappButton message={buildProductWhatsAppMessage(product)} variant="outline" className="mt-3 w-full">
+              Consultar este producto por WhatsApp
+            </WhatsappButton>
+          </div>
         </div>
       </div>
 

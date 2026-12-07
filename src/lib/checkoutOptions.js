@@ -17,11 +17,14 @@ export const DELIVERY_MEDIUMS = {
   GUARDA_EQUIPAJE: 'guarda-equipaje',
 }
 
+// Ciudad de la tienda y de los puntos de retiro / entregas en Cercado
+export const HOME_CITY = 'Cochabamba'
+
 export const PICKUP_LOCATIONS = [
   { value: 'correo-ayacucho-heroinas', label: 'Correo - Ayacucho y Heroínas' },
   { value: 'plaza-colon', label: 'Plaza Colón' },
   { value: 'plaza-constitucion', label: 'Plaza Constitución' },
-  { value: 'en-tienda', label: 'En Tienda' },
+  { value: 'en-tienda', label: 'En tienda' },
   { value: 'otro', label: 'Otro Lugar' },
 ]
 

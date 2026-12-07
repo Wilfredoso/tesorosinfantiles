@@ -1,6 +1,10 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 
+// category:categories(*) — si la categoría es inactiva, la RLS (migración 008) no la expone al
+// público y el producto llega con category = null (sigue visible, sin etiqueta de categoría).
+export const PRODUCT_SELECT = '*, category:categories(*)'
+
 export function useProducts({ onlyActive = true } = {}) {
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -10,7 +14,7 @@ export function useProducts({ onlyActive = true } = {}) {
     setLoading(true)
     let query = supabase
       .from('products')
-      .select('*, category:categories(id, name)')
+      .select(PRODUCT_SELECT)
       .order('created_at', { ascending: false })
 
     if (onlyActive) query = query.eq('is_active', true)
@@ -38,7 +42,7 @@ export function useProduct(id) {
     setLoading(true)
     supabase
       .from('products')
-      .select('*, category:categories(id, name)')
+      .select(PRODUCT_SELECT)
       .eq('id', id)
       .single()
       .then(({ data, error }) => {
@@ -55,23 +59,65 @@ export function useProduct(id) {
   return { product, loading, error }
 }
 
-export function useCategories() {
-  const [categories, setCategories] = useState([])
-  const [loading, setLoading] = useState(true)
+// ---------------------------------------------------------------------------
+// Categorías
+// Público: SOLO activas (el filtro se aplica también en la consulta porque un admin con
+// sesión abierta ve las inactivas por RLS). Home, Tienda y Footer comparten una caché en
+// memoria de 60 s para no repetir la misma consulta; se invalida al guardar en administración.
+// Admin: includeInactive = true, sin caché.
+// ---------------------------------------------------------------------------
+const CACHE_TTL_MS = 60_000
+let publicCache = null // { at, data }
+let publicInflight = null
+
+export function invalidateCategoriesCache() {
+  publicCache = null
+  publicInflight = null
+}
+
+async function queryCategories(includeInactive) {
+  let query = supabase.from('categories').select('*').order('name', { ascending: true })
+  if (!includeInactive) query = query.eq('is_active', true)
+  return query
+}
+
+async function fetchPublicCategories() {
+  if (publicCache && Date.now() - publicCache.at < CACHE_TTL_MS) return { data: publicCache.data }
+  if (!publicInflight) {
+    publicInflight = queryCategories(false)
+      .then(({ data, error }) => {
+        if (!error) publicCache = { at: Date.now(), data: data || [] }
+        return { data: data || [], error }
+      })
+      .finally(() => {
+        publicInflight = null
+      })
+  }
+  return publicInflight
+}
+
+export function useCategories({ includeInactive = false } = {}) {
+  const fresh = !includeInactive && publicCache && Date.now() - publicCache.at < CACHE_TTL_MS
+  const [categories, setCategories] = useState(fresh ? publicCache.data : [])
+  const [loading, setLoading] = useState(!fresh)
+  const [error, setError] = useState(null)
 
   const fetchCategories = useCallback(async () => {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('categories')
-      .select('*')
-      .order('name', { ascending: true })
-    if (!error) setCategories(data || [])
+    const result = includeInactive ? await queryCategories(true) : await fetchPublicCategories()
+    if (result.error) {
+      console.error('No se pudieron cargar las categorías:', result.error)
+      setError(result.error)
+    } else {
+      setError(null)
+      setCategories(result.data || [])
+    }
     setLoading(false)
-  }, [])
+  }, [includeInactive])
 
   useEffect(() => {
     fetchCategories()
   }, [fetchCategories])
 
-  return { categories, loading, refetch: fetchCategories }
+  return { categories, loading, error, refetch: fetchCategories }
 }

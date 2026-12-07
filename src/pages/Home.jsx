@@ -1,35 +1,17 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, Blocks, Backpack, Brain } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { useProducts, useCategories } from '../hooks/useProducts.js'
 import ProductGrid from '../components/Product/ProductGrid.jsx'
 import Spinner from '../components/UI/Spinner.jsx'
+import HomeBanner from '../components/Home/HomeBanner.jsx'
+import CategoryImage from '../components/UI/CategoryImage.jsx'
+import PageHero from '../components/Hero/PageHero.jsx'
+import { categorySlug } from '../lib/categories.js'
 
-const categoryIcons = {
-  juguetes: Blocks,
-  libros: BookOpen,
-  'material escolar': Backpack,
-  'aprendizaje y desarrollo': Brain,
-}
-
-const categoryFallback = [
-  { name: 'Juguetes', slug: 'juguetes' },
-  { name: 'Libros', slug: 'libros' },
-  { name: 'Material escolar', slug: 'material-escolar' },
-  { name: 'Aprendizaje y desarrollo', slug: 'aprendizaje-y-desarrollo' },
-]
-
-export default function Home() {
-  const { products, loading } = useProducts()
-  const { categories } = useCategories()
-
-  const featured = products.slice(0, 8)
-  const displayCategories = categories.length ? categories : categoryFallback
-
+function DefaultHero() {
   return (
-    <div>
-      {/* Hero */}
-      <section className="relative overflow-hidden">
+    <section className="relative overflow-hidden">
         <div className="absolute -top-24 -right-24 h-72 w-72 rounded-blob bg-sun-300/50 blur-2xl" />
         <div className="absolute -bottom-16 -left-16 h-56 w-56 rounded-blob bg-mint-300/40 blur-2xl" />
         <div className="container-page relative py-14 sm:py-20 grid md:grid-cols-2 gap-10 items-center">
@@ -63,46 +45,63 @@ export default function Home() {
           </div>
         </div>
       </section>
+  )
+}
 
-      {/* Categorías */}
-      <section className="container-page py-10">
-        <h2 className="font-display font-bold text-2xl mb-6">Categorías</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          {displayCategories.map((cat) => {
-            const slug = cat.slug || cat.name.toLowerCase().replace(/\s+/g, '-')
-            const Icon = categoryIcons[cat.name.toLowerCase()] || Blocks
-            return (
-              <Link
-                key={cat.id || cat.name}
-                to={`/tienda?categoria=${slug}`}
-                className="card flex flex-col items-center justify-center gap-3 py-8 px-4 text-center hover:-translate-y-1 transition"
-              >
-                <span className="h-12 w-12 rounded-full bg-coral-100 text-coral-600 flex items-center justify-center">
-                  <Icon size={22} />
-                </span>
-                <span className="font-display font-semibold text-sm">{cat.name}</span>
-              </Link>
-            )
-          })}
-        </div>
-      </section>
+export default function Home() {
+  const { products, loading } = useProducts()
+  const { categories, loading: categoriesLoading } = useCategories()
 
-      {/* Banner promocional */}
-      <section className="container-page py-4">
-        <div className="rounded-3xl bg-sky-500 text-white px-6 sm:px-10 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div>
-            <p className="font-display font-bold text-xl sm:text-2xl">
-              Envíos a domicilio en toda la ciudad
-            </p>
-            <p className="text-sky-50/90 text-sm mt-1">
-              Coordina tu pedido directamente por WhatsApp, sin complicaciones.
-            </p>
+  const featured = products.slice(0, 8)
+
+  return (
+    <div>
+      {/* Hero de Inicio: el publicado desde Editor Hero; si no hay ninguno, el Hero de siempre */}
+      <PageHero
+        pageKey="inicio"
+        label="Hero de inicio"
+        srHeading="Tesoros Infantiles"
+        fallback={<DefaultHero />}
+        loadingPlaceholder={<div className="min-h-[20rem] sm:min-h-[26rem]" aria-hidden="true" />}
+      />
+
+      {/* Categorías: solo las activas (ver useCategories). Sin categorías no se muestra la sección. */}
+      {(categoriesLoading || categories.length > 0) && (
+        <section className="container-page py-10" aria-labelledby="home-categorias">
+          <h2 id="home-categorias" className="font-display font-bold text-2xl mb-6">
+            Categorías
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {categoriesLoading && categories.length === 0
+              ? Array.from({ length: 4 }, (_, i) => (
+                  <div key={i} className="card overflow-hidden animate-pulse" aria-hidden="true">
+                    <div className="aspect-[4/3] bg-sun-100" />
+                    <div className="h-4 m-4 rounded bg-ink/10" />
+                  </div>
+                ))
+              : categories.map((cat) => (
+                  <Link
+                    key={cat.id}
+                    to={`/tienda?categoria=${categorySlug(cat)}`}
+                    className="group card overflow-hidden flex flex-col text-center hover:-translate-y-1 transition"
+                  >
+                    <div className="aspect-[4/3] bg-sun-50 overflow-hidden">
+                      <CategoryImage
+                        category={cat}
+                        className="transition duration-300 group-hover:scale-105"
+                      />
+                    </div>
+                    <span className="font-display font-semibold text-sm sm:text-base px-3 py-3 sm:py-4">
+                      {cat.name}
+                    </span>
+                  </Link>
+                ))}
           </div>
-          <Link to="/tienda" className="btn-primary !bg-white !text-sky-600 hover:!bg-sky-50">
-            Comprar ahora
-          </Link>
-        </div>
-      </section>
+        </section>
+      )}
+
+      {/* Banner promocional: administrable; se oculta solo si no hay slides válidos */}
+      <HomeBanner />
 
       {/* Destacados */}
       <section className="container-page py-14">
@@ -112,7 +111,7 @@ export default function Home() {
             Ver todo <ArrowRight size={15} />
           </Link>
         </div>
-        {loading ? <Spinner /> : <ProductGrid products={featured} />}
+        {loading ? <Spinner /> : <ProductGrid products={featured} wide />}
       </section>
     </div>
   )

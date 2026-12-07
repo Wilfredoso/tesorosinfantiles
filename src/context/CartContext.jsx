@@ -1,4 +1,8 @@
 import React, { createContext, useContext, useEffect, useReducer } from 'react'
+import { cartKey, cartReducer, toCartLine } from '../lib/cartReducer.js'
+
+// V7-3b: toCartLine y cartReducer viven en lib/cartReducer.js (sin React); se reexportan por compatibilidad
+export { cartReducer, toCartLine }
 
 const CartContext = createContext(null)
 const STORAGE_KEY = 'tesoros-infantiles-cart'
@@ -13,69 +17,20 @@ function loadInitialState() {
   return { items: [] }
 }
 
-function cartKey(item) {
-  return `${item.id}__${item.variant || 'sin-variante'}`
-}
-
-function reducer(state, action) {
-  switch (action.type) {
-    case 'ADD_ITEM': {
-      const incoming = action.payload
-      const key = cartKey(incoming)
-      const existing = state.items.find((i) => cartKey(i) === key)
-
-      if (existing) {
-        const newQty = Math.min(existing.quantity + incoming.quantity, incoming.stock)
-        return {
-          items: state.items.map((i) =>
-            cartKey(i) === key ? { ...i, quantity: newQty } : i
-          ),
-        }
-      }
-      return { items: [...state.items, incoming] }
-    }
-    case 'UPDATE_QUANTITY': {
-      return {
-        items: state.items.map((i) =>
-          cartKey(i) === action.payload.key
-            ? { ...i, quantity: Math.max(1, Math.min(action.payload.quantity, i.stock)) }
-            : i
-        ),
-      }
-    }
-    case 'REMOVE_ITEM': {
-      return { items: state.items.filter((i) => cartKey(i) !== action.payload.key) }
-    }
-    case 'CLEAR_CART': {
-      return { items: [] }
-    }
-    default:
-      return state
-  }
-}
-
 export function CartProvider({ children }) {
-  const [state, dispatch] = useReducer(reducer, undefined, loadInitialState)
+  const [state, dispatch] = useReducer(cartReducer, undefined, loadInitialState)
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
   }, [state])
 
+  // La línea guarda el precio VIGENTE en este momento (oferta/promoción incluida) y, aparte, el
+  // precio habitual y la nota de la oferta. Se vuelve a validar al abrir el carrito y al enviar.
   const addItem = (product, quantity, variant) => {
-    dispatch({
-      type: 'ADD_ITEM',
-      payload: {
-        id: product.id,
-        name: product.name,
-        price: product.price,
-        image: product.images?.[0] || null,
-        stock: product.stock,
-        variant: variant || null,
-        condition: product.condition || null,
-        quantity,
-      },
-    })
+    dispatch({ type: 'ADD_ITEM', payload: toCartLine(product, quantity, variant) })
   }
+
+  const replaceItems = (items) => dispatch({ type: 'REPLACE_ITEMS', payload: items })
 
   const updateQuantity = (item, quantity) =>
     dispatch({ type: 'UPDATE_QUANTITY', payload: { key: cartKey(item), quantity } })
@@ -96,6 +51,7 @@ export function CartProvider({ children }) {
         updateQuantity,
         removeItem,
         clearCart,
+        replaceItems,
         totalItems,
         totalPrice,
         cartKey,

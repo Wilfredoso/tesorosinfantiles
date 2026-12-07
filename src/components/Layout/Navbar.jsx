@@ -1,15 +1,15 @@
 import React, { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { Menu, X, Search } from 'lucide-react'
 import CartIcon from '../UI/CartIcon.jsx'
 import Logo from '../UI/Logo.jsx'
 import { useCart } from '../../context/CartContext.jsx'
 
+// V5-8: NavLink marca la página actual (naranja + subrayado, y aria-current="page").
+// `end`: «Inicio» solo en «/» exacto (no en todas las rutas) y «Tienda» solo en /tienda.
 const links = [
-  { to: '/', label: 'Inicio' },
-  { to: '/tienda', label: 'Tienda' },
-  { to: '/tienda?categoria=juguetes', label: 'Juguetes' },
-  { to: '/tienda?categoria=libros', label: 'Libros' },
+  { to: '/', label: 'Inicio', end: true },
+  { to: '/tienda', label: 'Tienda', end: true },
 ]
 
 export default function Navbar() {
@@ -31,13 +31,18 @@ export default function Navbar() {
 
         <nav className="hidden md:flex items-center gap-6 ml-6">
           {links.map((l) => (
-            <Link
+            <NavLink
               key={l.label}
               to={l.to}
-              className="font-body font-semibold text-sm text-white/70 hover:text-white transition"
+              end={l.end}
+              className={({ isActive }) =>
+                `relative py-1 font-body font-semibold text-sm transition after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:rounded-full after:transition ${
+                  isActive ? 'text-coral-400 after:bg-coral-400' : 'text-white/70 hover:text-white after:bg-transparent'
+                }`
+              }
             >
               {l.label}
-            </Link>
+            </NavLink>
           ))}
         </nav>
 
@@ -91,14 +96,17 @@ export default function Navbar() {
               <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/50" />
             </form>
             {links.map((l) => (
-              <Link
+              <NavLink
                 key={l.label}
                 to={l.to}
+                end={l.end}
                 onClick={() => setOpen(false)}
-                className="font-body font-semibold text-white/80"
+                className={({ isActive }) =>
+                  `w-fit border-b-2 pb-0.5 font-body font-semibold ${isActive ? 'border-coral-400 text-coral-400' : 'border-transparent text-white/80'}`
+                }
               >
                 {l.label}
-              </Link>
+              </NavLink>
             ))}
           </div>
         </div>

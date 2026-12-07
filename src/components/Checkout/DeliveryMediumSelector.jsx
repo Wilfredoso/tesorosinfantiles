@@ -1,5 +1,5 @@
 import React from 'react'
-import { Bike, Luggage } from 'lucide-react'
+import { AlertCircle, Bike, Luggage } from 'lucide-react'
 import { DELIVERY_MEDIUMS } from '../../lib/checkoutOptions.js'
 
 const OPTIONS = [
@@ -7,17 +7,18 @@ const OPTIONS = [
   { value: DELIVERY_MEDIUMS.GUARDA_EQUIPAJE, label: 'Dejar en Guarda Equipaje', icon: Luggage },
 ]
 
-export default function DeliveryMediumSelector({ value, onChange }) {
+export default function DeliveryMediumSelector({ value, onChange, error }) {
   return (
     <div>
-      <label className="text-sm font-bold mb-3 block">Medio de envío</label>
-      <div className="flex flex-col gap-2">
+      <p id="delivery-medium-label" className="text-sm font-bold mb-3">Medio de envío *</p>
+      <div role="group" aria-labelledby="delivery-medium-label" className="flex flex-col gap-2">
         {OPTIONS.map((opt) => {
           const selected = value === opt.value
           return (
             <button
               key={opt.value}
               type="button"
+              aria-pressed={selected}
               onClick={() => onChange(opt.value)}
               className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left transition ${
                 selected ? 'border-coral-500 bg-coral-50' : 'border-ink/10 hover:border-ink/20'
@@ -36,6 +37,11 @@ export default function DeliveryMediumSelector({ value, onChange }) {
           )
         })}
       </div>
+      {error && (
+        <p role="alert" className="mt-2 flex items-center gap-1 text-xs font-semibold text-coral-700">
+          <AlertCircle size={13} aria-hidden="true" /> {error}
+        </p>
+      )}
     </div>
   )
 }
