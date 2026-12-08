@@ -2,6 +2,12 @@
   command = "npm run build"
   publish = "dist"
 
+# V7-M1: funciones de servidor del módulo de Facebook (OAuth, estado y desconexión).
+# Comparten código en netlify/lib/meta/ (fuera de esta carpeta para que no se publique como función).
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
 # Open Graph dinámico: la función reescribe el <head> antes de servir el index.html
 [[edge_functions]]
   function = "product-og"

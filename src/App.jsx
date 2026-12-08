@@ -10,6 +10,7 @@ import ProductDetail from './pages/ProductDetail.jsx'
 import Cart from './pages/Cart.jsx'
 import Checkout from './pages/Checkout.jsx'
 import NotFound from './pages/NotFound.jsx'
+import Privacy from './pages/Privacy.jsx'
 
 import AdminLogin from './pages/AdminLogin.jsx'
 import AdminLayout from './components/Admin/AdminLayout.jsx'
@@ -22,6 +23,8 @@ import AdminHeroEditor from './pages/admin/AdminHeroEditor.jsx'
 import Spinner from './components/UI/Spinner.jsx'
 // V6-5: el Dashboard (gráficos y estadísticas) solo lo usan administradores: se descarga al abrirlo
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard.jsx'))
+// V7-M1: módulo de Facebook (solo administradores) — también se descarga al abrirlo
+const AdminFacebook = lazy(() => import('./pages/admin/AdminFacebook.jsx'))
 
 export default function App() {
   return (
@@ -34,6 +37,7 @@ export default function App() {
             <Route path="/producto/:id" element={<ProductDetail />} />
             <Route path="/carrito" element={<Cart />} />
             <Route path="/pedido" element={<Checkout />} />
+            <Route path="/privacidad" element={<Privacy />} />
           </Route>
 
           <Route path="/admin/login" element={<AdminLogin />} />
@@ -56,6 +60,14 @@ export default function App() {
             <Route path="hero/slides/nuevo" element={<AdminHeroEditor kind="banner" />} />
             <Route path="hero/slides/:id/editar" element={<AdminHeroEditor kind="banner" />} />
             <Route path="configuracion" element={<AdminSettings />} />
+            <Route
+              path="facebook"
+              element={
+                <Suspense fallback={<Spinner label="Cargando módulo de Facebook…" />}>
+                  <AdminFacebook />
+                </Suspense>
+              }
+            />
           </Route>
 
           <Route path="*" element={<NotFound />} />

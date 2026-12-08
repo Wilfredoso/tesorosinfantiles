@@ -39,6 +39,12 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    Si estás desplegando la tienda **desde cero**, puedes ejecutar este script
    igual — simplemente no encontrará nada que migrar de una v1 previa, pero
    deja las columnas listas.
+5. **Versiones posteriores (V3 a V7):** ejecuta en orden las migraciones `005` a `020`
+   (todas idempotentes). No vuelvas a ejecutar `010` ni `012` después de la `015`.
+   La `019_v7_settings.sql` (V7) agrega el rango configurable de «Stock bajo» y los
+   textos del Catálogo PDF a `store_settings`. La `020_v7_meta_connection.sql` (V7 · M1)
+   crea las tablas de la conexión con Facebook (`meta_connections`, `meta_secrets`,
+   `meta_oauth_states`); los tokens solo los puede leer el servidor.
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.
@@ -103,6 +109,12 @@ La tienda estará disponible en `http://localhost:5173` y el panel admin en
    - `VITE_SUPABASE_ANON_KEY`
 5. Despliega. Netlify usará automáticamente `netlify.toml` (incluye el redirect necesario
    para que las rutas de React Router funcionen).
+6. **Módulo «Importar desde Facebook» (V7):** necesita variables **solo de servidor**
+   (`META_*`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_EMAILS`). Los nombres están en
+   `.env.example` y los pasos en `ENTREGA_V7-M1.md`. Los valores secretos se cargan solo
+   en Netlify, marcados como secretos; nunca con prefijo `VITE_` ni en el repositorio.
+   Las funciones están en `netlify/functions/` y su código común en `netlify/lib/meta/`.
+   En local, `npm run dev` no ejecuta funciones: para probarlas usa `netlify dev`.
 
 ### Opción B: Netlify CLI
 ```bash

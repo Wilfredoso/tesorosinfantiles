@@ -67,6 +67,7 @@ export default function Footer() {
           <ul className="space-y-2 text-sm text-cream/60">
             <li><Link to="/tienda" className="hover:text-coral-400">Ver catálogo</Link></li>
             <li><Link to="/carrito" className="hover:text-coral-400">Mi carrito</Link></li>
+            <li><Link to="/privacidad" className="hover:text-coral-400">Política de privacidad</Link></li>
             <li><Link to="/admin/login" className="hover:text-coral-400">Panel admin</Link></li>
           </ul>
         </div>

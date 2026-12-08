@@ -1,7 +1,7 @@
 import React from 'react'
 import { NavLink, Outlet, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
-import { LayoutDashboard, Package, FolderTree, ClipboardList, Settings, LogOut, Images } from 'lucide-react'
+import { LayoutDashboard, Package, FolderTree, ClipboardList, Settings, LogOut, Images, Facebook } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.jsx'
 import Logo from '../UI/Logo.jsx'
 import Spinner from '../UI/Spinner.jsx'
@@ -12,6 +12,7 @@ const navItems = [
   { to: '/admin/categorias', label: 'Categorías', icon: FolderTree },
   { to: '/admin/pedidos', label: 'Pedidos', icon: ClipboardList },
   { to: '/admin/hero', label: 'Editor Hero', icon: Images },
+  { to: '/admin/facebook', label: 'Facebook', icon: Facebook }, // V7-M1
   { to: '/admin/configuracion', label: 'Configuración', icon: Settings },
 ]
 
