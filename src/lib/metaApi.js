@@ -48,6 +48,8 @@ export const startMetaConnect = () => callMetaFunction('meta-oauth-start', { met
 export const disconnectMeta = () => callMetaFunction('meta-connection', { method: 'DELETE' })
 // V7-M2: lectura por lotes de publicaciones o catálogo
 export const metaFetch = (body) => callMetaFunction('meta-fetch', { method: 'POST', body })
+// V7-M3: detección de productos, reglas del catálogo y decisiones manuales
+export const metaCandidates = (body) => callMetaFunction('meta-candidates', { method: 'POST', body })
 
 // Resultado que trae ?meta=<código> al volver de Meta
 const RESULTS = {

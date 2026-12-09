@@ -1,13 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2 } from 'lucide-react'
+import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2, PackageSearch, Ban, Check, Wand2 } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
-import { metaFetch } from '../../../lib/metaApi.js'
-import { latestRun, listSourceItems, runFetchLoop, ITEM_FILTERS, SOURCE_TEXT } from '../../../lib/metaSources.js'
+import { metaFetch, metaCandidates } from '../../../lib/metaApi.js'
+import {
+  latestRun, listSourceItems, runFetchLoop, ITEM_FILTERS, SOURCE_TEXT,
+  candidatesFor, detectionStats, relevanceStats, runDetectLoop, RELEVANCE_FILTERS, DETECTED_FILTERS,
+} from '../../../lib/metaSources.js'
 import { CALL_ERRORS, fmt } from './ConnectionPanel.jsx'
+import CandidateList from './CandidateList.jsx'
+import CatalogRulesCard from './CatalogRulesCard.jsx'
 
 // V7-M2 — Pestañas «Publicaciones» y «Catálogo»: leer de Facebook por lotes (se puede detener y continuar)
 // y revisar lo leído con filtros y paginación. No crea ni modifica productos de la tienda.
+// V7-M3: productos detectados por publicación, filtro del catálogo por reglas y «Mantener» / «Descartar».
 
 const FETCH_ERRORS = {
   ...CALL_ERRORS,
@@ -17,6 +23,9 @@ const FETCH_ERRORS = {
   catalog_not_configured: 'Falta configurar META_CATALOG_ID en Netlify.',
   config_missing: 'Faltan variables de configuración en Netlify.',
 }
+
+// Disponibilidad tal como la manda Meta → español
+const AVAILABILITY = { 'in stock': 'En stock', 'out of stock': 'Agotado', preorder: 'Preventa', 'available for order': 'Por pedido', discontinued: 'Descontinuado', pending: 'Pendiente' }
 
 const STATUS_TEXT = {
   running: 'En curso',
@@ -64,7 +73,7 @@ function Thumb({ media }) {
   return <img src={first.src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="h-20 w-20 shrink-0 rounded-2xl bg-ink/5 object-cover" />
 }
 
-function ItemRow({ item, source, since }) {
+function ItemRow({ item, source, since, candidates, onOverride }) {
   const [open, setOpen] = useState(false)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
   const others = (item.media || []).length - photos.length
@@ -79,10 +88,21 @@ function ItemRow({ item, source, since }) {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {source === 'post' && <span className="text-ink/55">{fmt(item.created_time)}</span>}
             {source === 'catalog' && item.extra?.price && <span className="font-bold text-coral-700">{item.extra.price}</span>}
-            {source === 'catalog' && item.extra?.availability && <span className="text-ink/55">{item.extra.availability}</span>}
+            {source === 'catalog' && item.extra?.availability && <span className="text-ink/55">{AVAILABILITY[String(item.extra.availability).toLowerCase()] || item.extra.availability}</span>}
             {item.status === 'missing' && <span className="rounded-full bg-ink/10 px-2 py-0.5 font-semibold text-ink/70">Ya no está en Facebook</span>}
             {isNew && <span className="rounded-full bg-mint-100 px-2 py-0.5 font-semibold text-[#2B7A5C]">Nueva</span>}
             {isChanged && <span className="rounded-full bg-sun-100 px-2 py-0.5 font-semibold text-ink">Modificada</span>}
+            {source === 'post' && item.candidate_count != null && (
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${item.candidate_count > 1 ? 'bg-navy-500 text-white' : item.candidate_count === 1 ? 'bg-ink/10 text-ink/80' : 'bg-ink/5 text-ink/50'}`} data-testid="fb-item-count">
+                <PackageSearch size={12} aria-hidden="true" />
+                {item.candidate_count === 0 ? 'Sin productos' : item.candidate_count === 1 ? '1 producto' : `${item.candidate_count} productos`}
+              </span>
+            )}
+            {source === 'catalog' && item.relevance_reason && (
+              <span className={`rounded-full px-2 py-0.5 ${item.relevance === 'relevant' ? 'bg-mint-100 text-[#2B7A5C]' : item.relevance === 'excluded' ? 'bg-coral-100 text-coral-700' : 'bg-sun-100 text-ink'}`} data-testid="fb-item-reason">
+                {item.relevance_reason}
+              </span>
+            )}
             <span className="inline-flex items-center gap-1 text-ink/55">
               <Images size={13} aria-hidden="true" /> {photos.length} foto{photos.length === 1 ? '' : 's'}
               {others ? ` · ${others} vídeo/otro` : ''}
@@ -95,6 +115,25 @@ function ItemRow({ item, source, since }) {
             <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline">
               <ChevronDown size={16} className={`transition ${open ? 'rotate-180' : ''}`} aria-hidden="true" /> {open ? 'Ver menos' : 'Ver todo'}
             </button>
+            {source === 'catalog' && onOverride && (
+              <>
+                {item.relevance !== 'relevant' && (
+                  <button type="button" onClick={() => onOverride(item, 'keep')} className="inline-flex items-center gap-1 font-semibold text-[#2B7A5C] hover:underline" data-testid="fb-keep">
+                    <Check size={14} aria-hidden="true" /> Mantener
+                  </button>
+                )}
+                {item.relevance !== 'excluded' && (
+                  <button type="button" onClick={() => onOverride(item, 'discard')} className="inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline" data-testid="fb-discard">
+                    <Ban size={14} aria-hidden="true" /> Descartar
+                  </button>
+                )}
+                {item.relevance_override && (
+                  <button type="button" onClick={() => onOverride(item, null)} className="text-ink/55 hover:underline">
+                    Volver a las reglas
+                  </button>
+                )}
+              </>
+            )}
             {item.permalink && (
               <a href={item.permalink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink">
                 <ExternalLink size={14} aria-hidden="true" /> Ver en Facebook
@@ -123,6 +162,13 @@ function ItemRow({ item, source, since }) {
               ))}
             </ul>
           )}
+          {(source === 'post' || item.relevance === 'relevant') && (
+            <CandidateList
+              candidates={candidates}
+              media={item.media}
+              unassigned={(item.media || []).filter((m) => m.type === 'photo' && m.id && !(candidates || []).some((c) => c.photo_ids?.includes(m.id))).map((m) => m.id)}
+            />
+          )}
           <p className="text-xs text-ink/45">
             ID en Meta: {item.external_id}
             {item.extra?.retailer_id ? ` · retailer_id: ${item.extra.retailer_id}` : ''}
@@ -135,18 +181,26 @@ function ItemRow({ item, source, since }) {
 
 export default function SourceItemsPanel({ source, status, connected }) {
   const text = SOURCE_TEXT[source]
+  const isCatalog = source === 'catalog'
   const [run, setRun] = useState(undefined) // undefined = cargando
   const [fetching, setFetching] = useState(false)
   const [progress, setProgress] = useState(null)
+  const [detecting, setDetecting] = useState(null) // { items } mientras detecta
   const stopRef = useRef(false)
   const [filter, setFilter] = useState('all')
+  const [relevance, setRelevance] = useState('relevant')
+  const [detected, setDetected] = useState('any')
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [list, setList] = useState(null)
+  const [cands, setCands] = useState(new Map())
   const [listError, setListError] = useState(null)
+  const [stats, setStats] = useState(null)
+  const [relStats, setRelStats] = useState(null)
+  const [bulkBusy, setBulkBusy] = useState(false)
 
-  const catalogMissing = source === 'catalog' && !status.catalogConfigured
+  const catalogMissing = isCatalog && !status.catalogConfigured
   const since = run?.startedAt || null
 
   const loadRun = useCallback(async () => {
@@ -158,19 +212,39 @@ export default function SourceItemsPanel({ source, status, connected }) {
     }
   }, [source])
 
+  const loadStats = useCallback(async () => {
+    try {
+      setStats(await detectionStats(source))
+      if (isCatalog) setRelStats(await relevanceStats())
+    } catch (e) {
+      console.error(e) // sin la migración 022 no hay estadísticas; la lista sigue funcionando
+      setStats(null)
+    }
+  }, [source, isCatalog])
+
   const loadList = useCallback(async () => {
     setListError(null)
     try {
-      setList(await listSourceItems({ source, filter, q: query, page, since }))
+      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog ? relevance : null, detected: isCatalog ? 'any' : detected })
+      setList(res)
+      setCands(await candidatesFor(res.rows.map((r) => r.id)).catch(() => new Map()))
     } catch (e) {
       console.error(e)
-      setListError(e?.code === '42P01' || /meta_source_items/.test(e?.message || '') ? 'Falta ejecutar la migración 021_v7_meta_sources.sql en Supabase.' : 'No se pudo cargar la lista.')
+      const msg = e?.message || ''
+      setListError(
+        /candidate_count|relevance/.test(msg)
+          ? 'Falta ejecutar la migración 022_v7_meta_candidates.sql en Supabase.'
+          : e?.code === '42P01' || /meta_source_items/.test(msg)
+            ? 'Falta ejecutar la migración 021_v7_meta_sources.sql en Supabase.'
+            : 'No se pudo cargar la lista.',
+      )
     }
-  }, [source, filter, query, page, since])
+  }, [source, filter, query, page, since, relevance, detected, isCatalog])
 
   useEffect(() => {
     loadRun()
-  }, [loadRun])
+    loadStats()
+  }, [loadRun, loadStats])
 
   useEffect(() => {
     if (run !== undefined) loadList()
@@ -185,12 +259,31 @@ export default function SourceItemsPanel({ source, status, connected }) {
     return () => clearTimeout(t)
   }, [q])
 
+  const refreshAll = async () => {
+    await Promise.all([loadRun(), loadStats()])
+    await loadList()
+  }
+
+  const runDetect = async (force = false, { quiet = false } = {}) => {
+    setDetecting({ items: 0 })
+    try {
+      const total = await runDetectLoop({ source, force, call: metaCandidates, onProgress: (t) => setDetecting(t) })
+      if (!quiet || total.items) toast.success(isCatalog ? `Catálogo clasificado: ${total.items} productos revisados.` : `Detección lista: ${total.candidates} productos en ${total.items} publicaciones.`)
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo detectar productos')
+    } finally {
+      setDetecting(null)
+      await refreshAll()
+    }
+  }
+
   const startFetch = async (resume = false) => {
     stopRef.current = false
     setFetching(true)
     setProgress({ fetched: resume ? run?.fetched || 0 : 0 })
+    let final = null
     try {
-      const final = await runFetchLoop({
+      final = await runFetchLoop({
         source,
         resumeRunId: resume ? run.id : null,
         call: metaFetch,
@@ -208,25 +301,77 @@ export default function SourceItemsPanel({ source, status, connected }) {
       setPage(1)
       await loadRun()
     }
+    // Tras leer, se detectan solos los productos de lo nuevo o modificado
+    if (final && final.status !== 'error') await runDetect(false, { quiet: true })
+  }
+
+  const applyOverride = async (body, undoLabel) => {
+    const r = await metaCandidates(body)
+    await runDetectLoop({ source: 'catalog', call: metaCandidates })
+    await refreshAll()
+    if (r.changed)
+      toast(
+        (t) => (
+          <span className="flex items-center gap-3">
+            {undoLabel(r.changed)}
+            <button
+              type="button"
+              className="font-semibold text-coral-700 underline"
+              onClick={async () => {
+                toast.dismiss(t.id)
+                await metaCandidates({ action: 'override', items: r.previous })
+                await runDetectLoop({ source: 'catalog', call: metaCandidates })
+                await refreshAll()
+                toast.success('Cambio deshecho')
+              }}
+            >
+              Deshacer
+            </button>
+          </span>
+        ),
+        { duration: 8000 },
+      )
+  }
+
+  const onOverride = async (item, value) => {
+    try {
+      await applyOverride({ action: 'override', items: [{ id: item.id, value }] }, () => (value === 'keep' ? 'Producto mantenido.' : value === 'discard' ? 'Producto descartado.' : 'Vuelve a decidir la regla.'))
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo cambiar')
+    }
+  }
+
+  const bulkOverride = async (value) => {
+    const n = list?.count || 0
+    if (!n) return
+    const verb = value === 'discard' ? 'descartar' : 'mantener'
+    if (!window.confirm(`¿${verb[0].toUpperCase() + verb.slice(1)} los ${n} productos que muestra este filtro? Podrás deshacerlo.`)) return
+    setBulkBusy(true)
+    try {
+      await applyOverride({ action: 'override-query', relevance, q: query, value }, (c) => `${c} productos ${value === 'discard' ? 'descartados' : 'mantenidos'}.`)
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo aplicar')
+    } finally {
+      setBulkBusy(false)
+    }
   }
 
   const canResume = run && run.hasMore && (run.status === 'partial' || run.status === 'running')
   const disabledReason = !connected ? 'Primero conecta la página en la pestaña Conexión.' : null
+  const busy = fetching || !!detecting
 
   return (
     <div className="space-y-6" data-testid={`fb-source-${source}`}>
       <section className="card space-y-4 p-5 sm:p-6" aria-labelledby={`fb-read-${source}`}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 id={`fb-read-${source}`} className="font-display text-lg font-semibold">
-              {source === 'post' ? 'Leer publicaciones de la página' : 'Leer el catálogo de Meta (secundario)'}
-            </h2>
-            <p className="mt-1 max-w-2xl text-sm text-ink/60">
-              {source === 'post'
-                ? 'Trae todas las publicaciones de «Tesoros infantiles Abby» con su texto y sus fotos. Puedes repetirlo cuando quieras: solo se marcan las nuevas y las modificadas.'
-                : 'Trae los productos del catálogo que Meta creó automáticamente. Mezcla productos de la tienda con otros (por ejemplo ropa): se filtrarán en la revisión.'}
-            </p>
-          </div>
+        <div>
+          <h2 id={`fb-read-${source}`} className="font-display text-lg font-semibold">
+            {source === 'post' ? 'Leer publicaciones de la página' : 'Leer el catálogo de Meta (secundario)'}
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-ink/60">
+            {source === 'post'
+              ? 'Trae todas las publicaciones de «Tesoros infantiles Abby» con su texto y sus fotos, y detecta los productos de cada una. Puedes repetirlo cuando quieras: solo se procesan las nuevas y las modificadas.'
+              : 'Trae los productos del catálogo que Meta creó automáticamente y los filtra con tus reglas: aquí ves solo los relacionados con la tienda; lo demás queda en «Por revisar» o «Descartados».'}
+          </p>
         </div>
 
         {catalogMissing ? (
@@ -238,21 +383,54 @@ export default function SourceItemsPanel({ source, status, connected }) {
         ) : (
           <>
             {run === undefined ? <Spinner label="Cargando…" /> : <RunSummary run={run} text={text} />}
+            {stats && (
+              <div className="rounded-2xl bg-ink/5 p-3 text-sm" data-testid="fb-detect-summary">
+                <p className="flex flex-wrap items-center gap-x-2 font-semibold">
+                  <PackageSearch size={16} aria-hidden="true" /> Productos detectados: {stats.candidates}
+                  <span className="font-normal text-ink/60">
+                    · Listos: {stats.ready} · Incompletos: {stats.incomplete} · Ambiguos: {stats.ambiguous}
+                  </span>
+                </p>
+                {source === 'post' ? (
+                  <p className="mt-1 text-ink/60">
+                    Publicaciones con varios productos: {stats.many} · Sin productos: {stats.none}
+                    {stats.pending ? ` · Pendientes de detectar: ${stats.pending}` : ''}
+                  </p>
+                ) : (
+                  relStats && (
+                    <p className="mt-1 text-ink/60">
+                      Relacionados: {relStats.relevant} · Por revisar: {relStats.review} · Descartados: {relStats.excluded}
+                      {stats.pending ? ` · Pendientes de clasificar: ${stats.pending}` : ''}
+                    </p>
+                  )
+                )}
+                <p className="mt-1 text-xs text-ink/50">
+                  «Incompleto» casi siempre es «sin precio»: el texto no lo trae y se completa al revisar (próxima entrega). Nada se publica
+                  en la tienda todavía.
+                </p>
+              </div>
+            )}
             {fetching && progress && (
               <p className="flex items-center gap-2 rounded-2xl bg-mint-100/60 p-3 text-sm" role="status" data-testid="fb-progress">
                 <Loader2 size={16} className="animate-spin" aria-hidden="true" />
                 Leyendo {text.many}… {progress.fetched ?? 0} hasta ahora{progress.pagesRead ? ` (${progress.pagesRead} páginas de Meta)` : ''}
               </p>
             )}
+            {detecting && (
+              <p className="flex items-center gap-2 rounded-2xl bg-mint-100/60 p-3 text-sm" role="status" data-testid="fb-detecting">
+                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+                {isCatalog ? 'Clasificando el catálogo' : 'Detectando productos'}… {detecting.items} procesadas
+              </p>
+            )}
             {disabledReason && <p className="text-sm font-semibold text-coral-700">{disabledReason}</p>}
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {!fetching && (
-                <button type="button" className="btn-primary" disabled={!connected} onClick={() => startFetch(false)} data-testid="fb-fetch-start">
+                <button type="button" className="btn-primary" disabled={!connected || busy} onClick={() => startFetch(false)} data-testid="fb-fetch-start">
                   <RefreshCw size={16} aria-hidden="true" /> {text.action}
                 </button>
               )}
               {!fetching && canResume && (
-                <button type="button" className="btn-secondary" disabled={!connected} onClick={() => startFetch(true)} data-testid="fb-fetch-resume">
+                <button type="button" className="btn-secondary" disabled={!connected || busy} onClick={() => startFetch(true)} data-testid="fb-fetch-resume">
                   <Play size={16} aria-hidden="true" /> Continuar lectura
                 </button>
               )}
@@ -261,16 +439,53 @@ export default function SourceItemsPanel({ source, status, connected }) {
                   <CircleStop size={16} aria-hidden="true" /> Detener
                 </button>
               )}
+              {!fetching && stats?.pending > 0 && (
+                <button type="button" className="btn-secondary" disabled={!connected || busy} onClick={() => runDetect(false)} data-testid="fb-detect">
+                  <Wand2 size={16} aria-hidden="true" /> {isCatalog ? 'Clasificar pendientes' : 'Detectar productos'} ({stats.pending})
+                </button>
+              )}
+              {!fetching && run && (
+                <button
+                  type="button"
+                  className="text-sm text-ink/55 underline-offset-2 hover:underline disabled:opacity-50"
+                  disabled={!connected || busy}
+                  onClick={() => window.confirm('¿Volver a detectar todo? Se rehacen las propuestas automáticas (lo que ya revises en el futuro no se toca).') && runDetect(true)}
+                  data-testid="fb-detect-all"
+                >
+                  Volver a detectar todo
+                </button>
+              )}
             </div>
           </>
         )}
       </section>
+
+      {isCatalog && !catalogMissing && <CatalogRulesCard onSaved={() => runDetect(false)} />}
 
       {!catalogMissing && (
         <section aria-labelledby={`fb-list-${source}`} className="space-y-4">
           <h2 id={`fb-list-${source}`} className="sr-only">
             {text.title} leídas
           </h2>
+          {isCatalog && (
+            <div className="flex flex-wrap gap-1 rounded-full bg-ink/5 p-1 sm:w-fit" role="group" aria-label="Filtrar por relación con la tienda" data-testid="fb-relevance">
+              {RELEVANCE_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={relevance === f.id}
+                  onClick={() => {
+                    setRelevance(f.id)
+                    setPage(1)
+                  }}
+                  className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition ${relevance === f.id ? 'bg-white text-ink shadow-sm' : 'text-ink/60 hover:text-ink'}`}
+                >
+                  {f.label}
+                  {relStats ? ` (${relStats[f.id]})` : ''}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <label className="relative flex-1">
               <span className="sr-only">Buscar en {text.many}</span>
@@ -294,6 +509,25 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ))}
             </div>
           </div>
+          {!isCatalog && (
+            <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filtrar por productos detectados" data-testid="fb-detected-filter">
+              <span className="text-ink/50">Productos detectados:</span>
+              {DETECTED_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={detected === f.id}
+                  onClick={() => {
+                    setDetected(f.id)
+                    setPage(1)
+                  }}
+                  className={`rounded-full px-3 py-1 font-semibold transition ${detected === f.id ? 'bg-navy-500 text-white' : 'bg-ink/5 text-ink/60 hover:text-ink'}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
           {(filter === 'new' || filter === 'changed') && (
             <p className="text-xs text-ink/50">«Nuevas» y «Modificadas» se refieren a la última lectura{since ? ` (${fmt(since)})` : ''}.</p>
           )}
@@ -306,9 +540,21 @@ export default function SourceItemsPanel({ source, status, connected }) {
           {!list && !listError && <Spinner label="Cargando lista…" />}
           {list && (
             <>
-              <p className="text-sm text-ink/60" data-testid="fb-count">
-                {list.count} {list.count === 1 ? text.one : text.many}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-ink/60" data-testid="fb-count">
+                  {list.count} {list.count === 1 ? text.one : text.many}
+                </p>
+                {isCatalog && list.count > 0 && relevance !== 'excluded' && (
+                  <button type="button" className="btn-secondary px-3 py-1.5 text-xs text-coral-700" disabled={bulkBusy || busy} onClick={() => bulkOverride('discard')} data-testid="fb-bulk-discard">
+                    <Ban size={14} aria-hidden="true" /> Descartar los {list.count} de este filtro
+                  </button>
+                )}
+                {isCatalog && list.count > 0 && relevance === 'review' && (
+                  <button type="button" className="btn-secondary px-3 py-1.5 text-xs text-[#2B7A5C]" disabled={bulkBusy || busy} onClick={() => bulkOverride('keep')} data-testid="fb-bulk-keep">
+                    <Check size={14} aria-hidden="true" /> Mantener los {list.count}
+                  </button>
+                )}
+              </div>
               {list.rows.length === 0 ? (
                 <p className="card p-6 text-center text-sm text-ink/60">
                   {run ? `No hay ${text.many} con este filtro.` : `Pulsa «${text.action}» para traerlas desde Facebook.`}
@@ -316,7 +562,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ) : (
                 <ul className="space-y-3">
                   {list.rows.map((it) => (
-                    <ItemRow key={it.id} item={it} source={source} since={since} />
+                    <ItemRow key={it.id} item={it} source={source} since={since} candidates={cands.get(it.id) || []} onOverride={isCatalog ? onOverride : null} />
                   ))}
                 </ul>
               )}

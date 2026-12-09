@@ -5,6 +5,10 @@ export function createAdminClient(cfg) {
   return createClient(cfg.supabaseUrl, cfg.serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
+// Listas largas de ids se parten para no exceder el largo de URL de PostgREST
+const chunks = (arr, n = 100) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n))
+const termKey = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
 const must = ({ data, error }) => {
   if (error) throw new Error(`Supabase: ${error.code || ''} ${error.message || ''}`.trim())
   return data
@@ -56,6 +60,77 @@ export function createRepo(db) {
           .or(`last_run_id.is.null,last_run_id.neq.${runId}`).select('id'),
       )
       return rows?.length || 0
+    },
+    // V7-M3: detección y reglas del catálogo
+    resetDetection: async (connectionId, source, ids = null) => {
+      if (!ids) return must(await db.from('meta_source_items').update({ detected_hash: null }).eq('connection_id', connectionId).eq('source', source))
+      for (const part of chunks(ids)) must(await db.from('meta_source_items').update({ detected_hash: null }).eq('connection_id', connectionId).in('id', part))
+    },
+    itemsNeedingDetection: async (connectionId, source, limit) =>
+      must(
+        await db.from('meta_source_items').select('id,source,external_id,message,media,extra,content_hash,relevance_override,status')
+          .eq('connection_id', connectionId).eq('source', source).eq('needs_detection', true).order('external_id').limit(limit),
+      ),
+    countNeedingDetection: async (connectionId, source) => {
+      const { count, error } = await db.from('meta_source_items').select('id', { count: 'exact', head: true }).eq('connection_id', connectionId).eq('source', source).eq('needs_detection', true)
+      if (error) throw new Error(`Supabase: ${error.code || ''} ${error.message || ''}`.trim())
+      return count || 0
+    },
+    reviewedFingerprints: async (itemIds) => {
+      const set = new Set()
+      for (const part of chunks(itemIds)) {
+        const rows = must(await db.from('meta_candidates').select('source_item_id,fingerprint').in('source_item_id', part).not('reviewed_at', 'is', null))
+        rows.forEach((r) => set.add(`${r.source_item_id}:${r.fingerprint}`))
+      }
+      return set
+    },
+    deleteAutoCandidates: async (itemIds) => {
+      for (const part of chunks(itemIds)) must(await db.from('meta_candidates').delete().in('source_item_id', part).is('reviewed_at', null).neq('status', 'imported'))
+    },
+    insertCandidates: async (rows) => {
+      for (const part of chunks(rows, 200)) must(await db.from('meta_candidates').insert(part))
+    },
+    setDetection: async (rows) => must(await db.rpc('meta_set_item_detection', { p_rows: rows })),
+    getRules: async () => {
+      const rows = must(await db.from('meta_keyword_rules').select('kind,term').order('term'))
+      return { include: rows.filter((r) => r.kind === 'include').map((r) => r.term), exclude: rows.filter((r) => r.kind === 'exclude').map((r) => r.term) }
+    },
+    replaceRules: async (rules, email) => {
+      must(await db.from('meta_keyword_rules').delete().not('id', 'is', null))
+      const rows = ['include', 'exclude'].flatMap((kind) => rules[kind].map((term) => ({ kind, term, term_key: termKey(term), created_by: email })))
+      if (rows.length) must(await db.from('meta_keyword_rules').insert(rows))
+    },
+    allCatalogItems: async (connectionId) => {
+      const out = []
+      for (let from = 0; from < 20000; from += 1000) {
+        const rows = must(await db.from('meta_source_items').select('id,message,extra,relevance_override').eq('connection_id', connectionId).eq('source', 'catalog').order('id').range(from, from + 999))
+        out.push(...rows)
+        if (rows.length < 1000) break
+      }
+      return out
+    },
+    getOverrides: async (ids, connectionId) => {
+      const map = new Map()
+      for (const part of chunks(ids)) {
+        const rows = must(await db.from('meta_source_items').select('id,relevance_override').eq('connection_id', connectionId).eq('source', 'catalog').in('id', part))
+        rows.forEach((r) => map.set(r.id, r.relevance_override))
+      }
+      return map
+    },
+    setOverride: async (ids, value) => {
+      for (const part of chunks(ids)) must(await db.from('meta_source_items').update({ relevance_override: value }).in('id', part))
+    },
+    findCatalogItemIds: async (connectionId, { relevance, q }, cap) => {
+      const out = []
+      for (let from = 0; from < cap; from += 1000) {
+        let query = db.from('meta_source_items').select('id').eq('connection_id', connectionId).eq('source', 'catalog')
+        if (relevance !== 'all') query = query.eq('relevance', relevance)
+        if (q.trim()) query = query.ilike('message', `%${q.trim().replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`)
+        const rows = must(await query.order('id').range(from, Math.min(from + 999, cap - 1)))
+        out.push(...rows.map((r) => r.id))
+        if (rows.length < 1000) break
+      }
+      return out
     },
     deleteSecrets: async (connectionId) => must(await db.from('meta_secrets').delete().eq('connection_id', connectionId)),
   }
