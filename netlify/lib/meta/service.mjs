@@ -112,6 +112,7 @@ export async function connectionStatus({ cfg, repo, graph, check = false, now = 
     redirectUri: cfg.redirectUri,
     graphVersion: cfg.graphVersion,
     pageIdConfigured: cfg.pageId || null,
+    catalogConfigured: !!cfg.catalogId, // V7-M2
   }
   if (!base.configured) return { ...base, connection: null }
   let c = await repo.getConnection(cfg.pageId)

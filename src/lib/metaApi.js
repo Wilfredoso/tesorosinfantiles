@@ -25,7 +25,7 @@ export async function parseFunctionResponse(res) {
   return body
 }
 
-export async function callMetaFunction(name, { method = 'GET', query = '' } = {}, { client = supabase, fetchImpl = globalThis.fetch } = {}) {
+export async function callMetaFunction(name, { method = 'GET', query = '', body } = {}, { client = supabase, fetchImpl = globalThis.fetch } = {}) {
   const { data } = await client.auth.getSession()
   const jwt = data?.session?.access_token
   if (!jwt) throw new MetaApiError('no_session', 'Inicia sesión en el panel')
@@ -33,8 +33,9 @@ export async function callMetaFunction(name, { method = 'GET', query = '' } = {}
   try {
     res = await fetchImpl(`${FUNCTIONS_BASE}/${name}${query ? `?${query}` : ''}`, {
       method,
-      headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/json' },
+      headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
       cache: 'no-store',
+      ...(body ? { body: JSON.stringify(body) } : {}),
     })
   } catch {
     throw new MetaApiError('network', 'No hay conexión con el servidor')
@@ -45,6 +46,8 @@ export async function callMetaFunction(name, { method = 'GET', query = '' } = {}
 export const getMetaStatus = (check = false) => callMetaFunction('meta-connection', { query: check ? 'check=1' : '' })
 export const startMetaConnect = () => callMetaFunction('meta-oauth-start', { method: 'POST' })
 export const disconnectMeta = () => callMetaFunction('meta-connection', { method: 'DELETE' })
+// V7-M2: lectura por lotes de publicaciones o catálogo
+export const metaFetch = (body) => callMetaFunction('meta-fetch', { method: 'POST', body })
 
 // Resultado que trae ?meta=<código> al volver de Meta
 const RESULTS = {

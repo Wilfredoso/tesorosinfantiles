@@ -27,6 +27,7 @@ export function loadConfig(env = process.env) {
     configId: read(env, 'META_CONFIG_ID'),
     tokenKey: read(env, 'META_TOKEN_KEY'),
     pageId: read(env, 'META_PAGE_ID'),
+    catalogId: read(env, 'META_CATALOG_ID'), // V7-M2: catálogo secundario (opcional)
     graphVersion: /^v\d+\.\d+$/.test(version) ? version : DEFAULT_GRAPH_VERSION,
     redirectUri: read(env, 'META_REDIRECT_URI') || `${site}${CALLBACK_PATH}`,
     siteUrl: site,

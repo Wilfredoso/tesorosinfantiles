@@ -31,6 +31,9 @@ export class MetaGraphError extends Error {
   get isTokenInvalid() {
     return this.code === 190 || this.code === 102
   }
+  get isRateLimit() {
+    return [4, 17, 32, 613, 80001, 80004, 80014].includes(this.code)
+  }
   get isPermission() {
     return this.code === 10 || (this.code >= 200 && this.code <= 299)
   }
@@ -113,6 +116,16 @@ export function createGraphClient({ version, appId, appSecret, fetchImpl = globa
       return out
     },
     page: (pageId, pageToken) => request(pageId, { token: pageToken, params: { fields: 'id,name' } }),
+    // V7-M2: una página de publicaciones (cursor «after»)
+    pagePosts: async (pageId, pageToken, { after = null, limit = 25, fields } = {}) => {
+      const r = await request(`${pageId}/published_posts`, { token: pageToken, params: { fields, limit, after } })
+      return { data: r.data || [], after: r.paging?.next ? r.paging?.cursors?.after || null : null }
+    },
+    // V7-M2: una página de productos de un catálogo (token de usuario con catalog_management)
+    catalogProducts: async (catalogId, userToken, { after = null, limit = 100, fields } = {}) => {
+      const r = await request(`${catalogId}/products`, { token: userToken, params: { fields, limit, after } })
+      return { data: r.data || [], after: r.paging?.next ? r.paging?.cursors?.after || null : null }
+    },
     // Retira la autorización de la app para el usuario (Desconectar)
     revokePermissions: (userToken) => request('me/permissions', { token: userToken, method: 'DELETE' }),
   }

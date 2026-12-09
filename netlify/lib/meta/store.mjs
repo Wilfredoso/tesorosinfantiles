@@ -36,6 +36,27 @@ export function createRepo(db) {
     updateConnection: async (id, patch) => must(await db.from('meta_connections').update(patch).eq('id', id).select().single()),
     saveSecrets: async (row) => must(await db.from('meta_secrets').upsert(row, { onConflict: 'connection_id' })),
     getSecrets: async (connectionId) => must(await db.from('meta_secrets').select('*').eq('connection_id', connectionId).maybeSingle()),
+    // V7-M2: lecturas
+    interruptRuns: async (connectionId, source, nowIso) =>
+      must(await db.from('meta_runs').update({ status: 'partial', updated_at: nowIso, error: 'Interrumpida: se empezó una lectura nueva.' }).eq('connection_id', connectionId).eq('source', source).eq('status', 'running')),
+    createRun: async (row) => must(await db.from('meta_runs').insert(row).select().single()),
+    getRun: async (id) => must(await db.from('meta_runs').select('*').eq('id', id).maybeSingle()),
+    updateRun: async (id, patch) => must(await db.from('meta_runs').update(patch).eq('id', id).select().single()),
+    existingItems: async (connectionId, source, ids) => {
+      const map = new Map()
+      if (!ids.length) return map
+      const rows = must(await db.from('meta_source_items').select('external_id,content_hash,first_seen,last_changed').eq('connection_id', connectionId).eq('source', source).in('external_id', ids))
+      rows.forEach((r) => map.set(r.external_id, r))
+      return map
+    },
+    upsertItems: async (rows) => must(await db.from('meta_source_items').upsert(rows, { onConflict: 'connection_id,source,external_id' })),
+    markMissing: async (connectionId, source, runId) => {
+      const rows = must(
+        await db.from('meta_source_items').update({ status: 'missing' }).eq('connection_id', connectionId).eq('source', source).eq('status', 'active')
+          .or(`last_run_id.is.null,last_run_id.neq.${runId}`).select('id'),
+      )
+      return rows?.length || 0
+    },
     deleteSecrets: async (connectionId) => must(await db.from('meta_secrets').delete().eq('connection_id', connectionId)),
   }
 }
