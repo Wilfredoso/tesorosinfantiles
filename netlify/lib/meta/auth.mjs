@@ -1,9 +1,10 @@
 // V7-M1 — Verificación de administrador en el servidor: JWT de Supabase válido + correo en ADMIN_EMAILS.
 export class HttpError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, extra = null) {
     super(message || code)
     this.status = status
     this.code = code
+    this.extra = extra // p. ej. { errors: { campo: 'mensaje' } } (V7-M4)
   }
 }
 

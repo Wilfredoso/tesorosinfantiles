@@ -27,12 +27,22 @@ export async function detectBatch({ cfg, repo, source, force = false, now = Date
   checkSource(source)
   const c = await activeConnection(repo, cfg)
   if (force) await repo.resetDetection(c.id, source)
-  const items = await repo.itemsNeedingDetection(c.id, source, DETECT_BATCH)
+  const items = await repo.itemsNeedingDetection(c.id, source, DETECT_BATCH, DETECTOR_VERSION)
   const compiled = source === 'catalog' ? compileRules(await repo.getRules()) : null
   const ids = items.map((i) => i.id)
   const reviewed = ids.length ? await repo.reviewedFingerprints(ids) : new Set()
   if (ids.length) await repo.deleteAutoCandidates(ids)
 
+  // V7-M4: la categoría sugerida se convierte en la categoría real si coincide con un nombre de la tienda;
+  // «Lista» exige lo mismo que el formulario de Productos: nombre, categoría, precio y condición.
+  const categories = items.length ? await repo.categoriesList() : []
+  const catByName = new Map(categories.map((k) => [String(k.name).trim().toLowerCase(), k.id]))
+  const withCategory = (cd) => {
+    const category_id = cd.category_hint ? catByName.get(cd.category_hint.trim().toLowerCase()) || null : null
+    const issues = category_id ? cd.issues : [...cd.issues, 'sin_categoria']
+    const status = cd.status === 'ready' && !category_id ? 'incomplete' : cd.status
+    return { ...cd, category_id, issues, status }
+  }
   const rows = []
   const detection = []
   const counts = { items: items.length, candidates: 0, none: 0, multi: 0, excluded: 0 }
@@ -44,10 +54,10 @@ export async function detectBatch({ cfg, repo, source, force = false, now = Date
       result = rel.relevance === 'relevant' ? detectCatalogProduct(it) : { candidates: [] }
       if (rel.relevance === 'excluded') counts.excluded++
     } else {
-      result = detectProducts(it)
+      result = detectProducts(it, { structure: it.structure_override || null })
     }
     const fresh = result.candidates.filter((cd) => !reviewed.has(`${it.id}:${cd.fingerprint}`))
-    for (const cd of fresh)
+    for (const cd of fresh.map(withCategory))
       rows.push({ ...cd, connection_id: c.id, source_item_id: it.id, source, detector_version: DETECTOR_VERSION, source_hash: it.content_hash, created_at: iso(now), updated_at: iso(now) })
     counts.candidates += result.candidates.length
     if (!result.candidates.length && source === 'post') counts.none++
@@ -64,7 +74,7 @@ export async function detectBatch({ cfg, repo, source, force = false, now = Date
   }
   if (rows.length) await repo.insertCandidates(rows)
   if (detection.length) await repo.setDetection(detection)
-  const remaining = await repo.countNeedingDetection(c.id, source)
+  const remaining = await repo.countNeedingDetection(c.id, source, DETECTOR_VERSION)
   return { ...counts, remaining, hasMore: remaining > 0 }
 }
 
@@ -97,7 +107,7 @@ export async function saveRules({ cfg, repo, user, rules }) {
   const clean = sanitizeRules(rules)
   await repo.replaceRules(clean, user.email)
   await repo.resetDetection(c.id, 'catalog') // se reclasifica todo el catálogo con las reglas nuevas
-  return { rules: clean, pending: await repo.countNeedingDetection(c.id, 'catalog') }
+  return { rules: clean, pending: await repo.countNeedingDetection(c.id, 'catalog', DETECTOR_VERSION) }
 }
 
 // items: [{ id, value: 'keep' | 'discard' | null }]. Devuelve los valores anteriores para «Deshacer».

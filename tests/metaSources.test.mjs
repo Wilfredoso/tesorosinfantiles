@@ -69,3 +69,47 @@ test('mapRun: columnas de la base → vista del panel', () => {
   assert.equal(mapRun({ status: 'done', cursor: null }).hasMore, false)
   assert.equal(mapRun(null), null)
 })
+
+// ---------------------------------------------------------------------------
+// V7-M4
+// ---------------------------------------------------------------------------
+import { catalogLinks, duplicateInfo, nameKey, listCandidates, DETECTOR_VERSION as PANEL_VERSION } from '../src/lib/metaSources.js'
+import { DETECTOR_VERSION as SERVER_VERSION } from '../netlify/lib/meta/detect.mjs'
+
+test('Versión del detector: el panel y el servidor coinciden', () => {
+  assert.equal(PANEL_VERSION, SERVER_VERSION)
+})
+
+test('Enlaces del catálogo: ficha del producto, Marketplace si aplica, y nunca la portada de la página', () => {
+  const l1 = catalogLinks({ external_id: '9876', permalink: 'https://www.facebook.com/tesorosinfantilesabby', extra: { retailer_id: '1234567890123' } })
+  assert.deepEqual(l1.map((l) => l.href), ['https://www.facebook.com/commerce/products/9876/', 'https://www.facebook.com/marketplace/item/1234567890123/'])
+  const l2 = catalogLinks({ external_id: '1', permalink: 'https://tienda.com/p/1', extra: { retailer_id: 'R1' } })
+  assert.deepEqual(l2.map((l) => l.label), ['Ver producto en Facebook', 'Enlace del catálogo'])
+})
+
+test('Posibles duplicados: mismo nombre (sin tildes ni emojis) en otra publicación o en la tienda', () => {
+  assert.equal(nameKey('📚 Pequeñas Aventuras: La Granja!'), 'pequenas aventuras la granja')
+  const index = new Map([[nameKey('Pequeñas Aventuras: La granja'), { candidates: [{ id: 'a', source_item_id: 'p1' }, { id: 'b', source_item_id: 'p2' }], products: [] }], [nameKey('Peluche oso'), { candidates: [{ id: 'c', source_item_id: 'p3' }], products: ['Peluche Oso'] }]])
+  assert.deepEqual(duplicateInfo(index, { id: 'a', source_item_id: 'p1', name: 'PEQUEÑAS AVENTURAS: LA GRANJA' }), { otherCandidates: 1, inStore: false })
+  assert.deepEqual(duplicateInfo(index, { id: 'c', source_item_id: 'p3', name: 'Peluche oso' }), { otherCandidates: 0, inStore: true })
+  assert.equal(duplicateInfo(index, { id: 'z', source_item_id: 'p9', name: 'Otro' }), null)
+})
+
+test('Lista de revisión: filtra por estado, origen, revisados y nombre, y trae la publicación de cada ficha', async () => {
+  const calls = []
+  const result = { meta_candidates: { data: [{ id: 'k1', source_item_id: 'i1' }], count: 21 }, meta_source_items: { data: [{ id: 'i1', message: 'Texto' }], count: 1 } }
+  const client = {
+    from: (t) => {
+      calls.push(['from', t])
+      const b = new Proxy({}, { get: (_, n) => (n === 'then' ? (res) => res({ ...result[t], error: null }) : (...a) => (calls.push([n, ...a]), b)) })
+      return b
+    },
+  }
+  const r = await listCandidates({ status: 'ready', source: 'catalog', reviewed: 'no', q: 'oso', page: 2 }, client)
+  assert.equal(r.pages, 2)
+  assert.equal(r.items.get('i1').message, 'Texto')
+  assert.ok(calls.some((c) => c[0] === 'eq' && c[1] === 'status' && c[2] === 'ready'))
+  assert.ok(calls.some((c) => c[0] === 'eq' && c[1] === 'source' && c[2] === 'catalog'))
+  assert.ok(calls.some((c) => c[0] === 'is' && c[1] === 'reviewed_at'))
+  assert.deepEqual(calls.find((c) => c[0] === 'range'), ['range', 20, 39])
+})

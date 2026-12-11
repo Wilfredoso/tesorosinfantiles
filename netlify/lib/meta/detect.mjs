@@ -9,7 +9,9 @@
 //   · Bloques de características compartidas (Tamaño, Tapa, Páginas, Edad…) y líneas de entrega.
 import { createHash } from 'node:crypto'
 
-export const DETECTOR_VERSION = 1
+// v2 (M4): distingue «lista de productos» de «lista del contenido de UN producto» (estuche, biblioteca, libro
+// con N cuentos…), las líneas en blanco separan listas y se respeta la estructura confirmada a mano.
+export const DETECTOR_VERSION = 2
 export const AGE_GROUPS = ['0-12 meses', '1-2 años', '2-3 años', '3-4 años', '4-5 años', '5-6 años']
 const AGE_RANGES = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]
 const MAX_NAME = 120
@@ -23,8 +25,10 @@ export const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, 
 export function cleanLine(s) {
   return String(s ?? '')
     .replace(/^[^\p{L}\p{N}¿¡"«(]+/u, '')
-    .replace(/[\s\p{Extended_Pictographic}️‍•·*]+$/u, '')
-    .replace(/[\p{Extended_Pictographic}️‍]/gu, ' ')
+    .replace(/[\s\p{Extended_Pictographic}\p{Emoji_Modifier}️‍⁠⃣•·*]+$/u, '')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}️‍⁠⃣]/gu, ' ')
+    .replace(/\s+([.,;:!?)])/g, '$1')
+    .replace(/\(\s+/g, '(')
     .replace(/\s+,/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim()
@@ -37,13 +41,33 @@ const RE = {
   delivery: /^(entregas?|env[ií]os?|se deja|se env[ií]a|hacemos env[ií]os|retiro|delivery|consultas?|pedidos?|whatsapp|inbox|escr[ií]benos|m[aá]s informaci[oó]n|info\b)/i,
   deliveryAnywhere: /(plaza col[oó]n|paqueter[ií]a|a nivel nacional|env[ií]os nacionales|coordinando)/i,
   attribute:
-    /^(tama[ñn]o|medidas?|dimensi[oó]n(es)?|volumen|tapa|interiores?|hojas|p[aá]ginas?|n[uú]mero de p[aá]ginas|\d+\s*(p[aá]ginas?|l[aá]minas?|piezas|stickers|botones|sonidos|hojas)|edad|a partir de|desde los|recomendad[oa]|formato|interacci[oó]n|incluye|material(es)?|con estampado|estampado|bellas ilustraciones|ilustraciones|encuadernaci[oó]n|idioma|autor|editorial|marca|peso|bater[ií]as|funciona con|colores?\s*:|tallas?\b)/i,
+    /^(?:(?:un|una|el|la|los|las)\s+)?(tomo|troquelad[oa]s?|\d+\s*(?:melod[ií]as|canciones|cuentos|relatos)\b|tama[ñn]o|medidas?|dimensi[oó]n(es)?|volumen|tapa|interiores?|hojas|p[aá]ginas?|n[uú]mero de p[aá]ginas|\d+\s*(p[aá]ginas?|l[aá]minas?|piezas|stickers|botones|sonidos|hojas)|edad|a partir de|desde los|recomendad[oa]|formato|interacci[oó]n|incluye|material(es)?|con estampado|estampado|bellas ilustraciones|ilustraciones|encuadernaci[oó]n|idioma|autor|editorial|marca|peso|bater[ií]as|funciona con|colores?\s*:|tallas?\b)/i,
   header: /^(t[ií]tulos|colecci[oó]n|modelos|opciones|disponibles|variedades|incluye)\b|:\s*$/i,
   price: /(?:bs\.?|bob|\$us?)\s*\d|\d+(?:[.,]\d{1,2})?\s*(?:bs\b|bolivianos)|\bprecio\b/i,
   setSignal: /no se vende(?:n)? (?:por )?separad|s[oó]lo (?:en|como) (?:set|paquete|combo|colecci[oó]n)|se vende(?:n)? (?:juntos|en (?:set|paquete|combo))|precio por (?:el )?(?:set|paquete|combo|colecci[oó]n)/i,
   each: /c\/u|cada uno|cada una|c\/una|cada libro|cada juguete/i,
   count: /\b(\d{1,2})\s+(?:\p{L}+\s+)?(libros|juguetes|modelos|t[ií]tulos|unidades|peluches|cuentos|piezas distintas)\b/iu,
   used: /\b(usad[oa]s?|seminuev[oa]s?|de segunda)\b/i,
+}
+
+// ¿La lista es de varios productos o es el CONTENIDO de un solo producto? Se cuentan señales de cada lado.
+// [expresión, peso]: una frase explícita de contenedor («este set incluye…», «títulos que incluye el estuche») pesa doble.
+const SINGLE_SIGNALS = [
+  [/\b(estuche|biblioteca|caja contenedora|caja|libritos|cuentitos|alberga|todo en uno)\b/i, 1],
+  [/\b(este|el) (set|pack|kit|estuche|combo) (incluye|contiene|trae)\b|\bincluye el (estuche|set|pack|kit)\b|\bt[ií]tulos que incluye\b/i, 2],
+  [/\b(este|el|un) (libro|volumen|tomo|juguete|xil[oó]fono)\b/i, 1],
+  [/\b\d{1,2}\s+(?:\p{L}+\s+)?(cuentos|relatos|historias|canciones|melod[ií]as|colores|personajes|libritos|cuentitos)\b/iu, 1],
+]
+const MULTI_SIGNALS = [
+  [/\bcada (uno|una|libro|juguete|t[ií]tulo)\b|\bc\/u\b/i, 1],
+  [/\bt[ií]tulos disponibles\b|\bdisponibles en (esta|la) serie\b|\bse venden? por separado\b|\ba elecci[oó]n\b|\belige (el|tu)\b/i, 2],
+  [/\b(estos|los) (libros|juguetes|t[ií]tulos)\b/i, 1],
+  [/\b\d{1,2}\s+(?:\p{L}+\s+)?(libros|juguetes|modelos|peluches)\b/iu, 1],
+]
+const score = (signals, t) => signals.reduce((n, [re, w]) => n + (re.test(t) ? w : 0), 0)
+export function structureEvidence(text) {
+  const t = String(text ?? '')
+  return { single: score(SINGLE_SIGNALS, t), multi: score(MULTI_SIGNALS, t) }
 }
 
 const PRODUCT_NOUN = /\b(libros?|cuentos?|juguetes?|peluches?|rompecabezas|puzzle|set|colecci[oó]n|kit|pack|combo|mu[ñn]ec[oa]s?|carros?|autos?|pelotas?|cubos?|bloques|lego|tablet|crayon(?:es|as)?|plastilina|mochilas?|cartucheras?|cuadernos?|marcadores|l[aá]pices|stickers|did[aá]ctic[oa]s?|montessori|sonajer[oa]s?|mordedor(?:es)?|biblias?|disfraz|pizarra)\b/i
@@ -157,7 +181,7 @@ const stripPrice = (s) =>
 // Detección principal
 // ---------------------------------------------------------------------------
 // item: { id, message, media: [{ id, type, description }] } → { kind, reason, candidates[], unassignedPhotoIds[] }
-export function detectProducts(item) {
+export function detectProducts(item, opts = {}) {
   const message = String(item?.message ?? '')
   const photos = (item?.media || []).filter((m) => m.type === 'photo' && m.id)
   const photoIds = photos.map((p) => p.id)
@@ -176,17 +200,20 @@ export function detectProducts(item) {
   if (!hasSignals) return { kind: 'none', reason: 'No parece una publicación de producto', candidates: [], unassignedPhotoIds: photoIds }
 
   // Bloques de ítems consecutivos (≥ 2); se prefiere el que sigue a un encabezado
+  // (las líneas en blanco cortan la lista; el encabezado puede estar justo antes)
   const blocks = []
   let cur = null
-  content.forEach((l, i) => {
+  let prev = null
+  for (const l of lines) {
     if (l.type === 'item') {
-      if (!cur) cur = { start: i, lines: [], afterHeader: content[i - 1]?.type === 'header' }
+      if (!cur) cur = { lines: [], afterHeader: prev?.type === 'header' }
       cur.lines.push(l)
     } else if (cur) {
       blocks.push(cur)
       cur = null
     }
-  })
+    if (l.type !== 'blank') prev = l
+  }
   if (cur) blocks.push(cur)
   const listBlocks = blocks.filter((b) => b.lines.length >= 2)
   listBlocks.sort((a, b) => Number(b.afterHeader) - Number(a.afterHeader) || b.lines.length - a.lines.length)
@@ -204,23 +231,50 @@ export function detectProducts(item) {
   const shared = {
     description: descLines.join('\n').slice(0, 2000) || null,
     age_groups: parseAge(attrs.filter((l) => /edad|meses|a[ñn]os|desde|partir/i.test(l.text)).map((l) => l.text).join(' ')) || [],
-    dimensions: parseDimensions(attrs.filter((l) => /tama[ñn]o|medida|volumen|dimensi/i.test(l.text)).map((l) => l.text).join(' ') || attrText),
+    // La caja o el estuche manda (un set de libritos de 7 × 7 cm se guarda con la medida de la caja)
+    dimensions:
+      parseDimensions(attrs.filter((l) => /caja|estuche/i.test(l.text)).map((l) => l.text).join(' ')) ||
+      parseDimensions(attrs.filter((l) => /tama[ñn]o|medida|volumen|dimensi/i.test(l.text)).map((l) => l.text).join(' ') || attrText),
     category_hint: categoryHint(allText),
     condition: RE.used.test(allText) ? 'Usado' : 'Nuevo',
     variant: parseVariant(attrText),
   }
   const firstTitle = content.find((l) => l.type === 'title' || l.type === 'header' || l.type === 'item' || l.type === 'sentence')
+  const issuesFromStructure = []
+
+  // Estructura: confirmada a mano (M4) > «no se vende separado» > balance de señales
+  const structure = opts.structure || null
+  if (structure === 'none') return { kind: 'none', reason: 'Confirmado a mano: sin productos', candidates: [], unassignedPhotoIds: photoIds, confirmed: true }
+  const list = listBlocks[0] || null
+  const ev = structureEvidence(allText)
+  const linePrices = list ? list.lines.filter((l) => parsePrices(l.text).length).length : 0
+  const contents = !isSet && !!(list || inline) && ev.single > ev.multi + (linePrices >= 2 ? 1 : 0)
+  const asSingle = structure === 'single' || (structure !== 'multi' && (isSet || contents))
+  const firstName = content.find((l) => ['title', 'header', 'item'].includes(l.type)) || firstTitle
+  const nameOf = (l) => trimName(stripPrice(l?.text || '').replace(/[:.]\s*$/, ''))
 
   let kind
   let names = []
-  if (isSet || (!listBlocks.length && !inline)) {
+  if (structure === 'multi' && !list && !inline) {
+    kind = 'single'
+    names = [{ name: nameOf(firstName), segment: firstName?.raw || '', confident: false, price: null }]
+    issuesFromStructure.push('lista_no_encontrada')
+  } else if (asSingle && (list || inline)) {
+    kind = 'set'
+    const name = nameOf(firstName)
+    names = [{ name, segment: firstName?.raw || '', confident: name.length >= 3, price: null }]
+    const contentsList = list ? list.lines.map((l) => stripPrice(l.text)) : inline.items
+    shared.description = [`Incluye: ${contentsList.join(', ')}.`, shared.description].filter(Boolean).join('\n')
+    if (!isSet && !structure) issuesFromStructure.push('confirmar_estructura')
+  } else if (isSet || (!listBlocks.length && !inline)) {
     kind = isSet ? 'set' : 'single'
     const t = content.find((l) => l.type === 'title' || l.type === 'header') || firstTitle
     const name = trimName(stripPrice(t?.text || '').replace(/:\s*$/, ''))
     names = [{ name, segment: t?.raw || '', confident: !!t && t.type !== 'sentence' && name.length >= 3, price: null }]
-    if (isSet && listBlocks[0]) shared.description = [`Incluye: ${listBlocks[0].lines.map((l) => stripPrice(l.text)).join(', ')}.`, shared.description].filter(Boolean).join('\n')
+    if (isSet && listBlocks[0] && !shared.description?.startsWith('Incluye:')) shared.description = [`Incluye: ${listBlocks[0].lines.map((l) => stripPrice(l.text)).join(', ')}.`, shared.description].filter(Boolean).join('\n')
   } else if (listBlocks.length) {
     kind = 'multi'
+    if (!structure && ev.single > 0 && ev.single >= ev.multi) issuesFromStructure.push('confirmar_estructura')
     names = listBlocks[0].lines.map((l) => {
       const p = parsePrices(l.text)
       return { name: trimName(stripPrice(l.text)), segment: l.raw, confident: true, price: p[0] ?? null }
@@ -231,7 +285,7 @@ export function detectProducts(item) {
   }
 
   // Precio por candidato
-  const issuesCommon = []
+  const issuesCommon = [...issuesFromStructure]
   const globalPrices = prices.filter((p) => !names.some((n) => n.price === p))
   if (kind === 'multi') {
     for (const n of names) {
@@ -274,7 +328,7 @@ export function detectProducts(item) {
     if (!photoIds.length) issues.push('sin_fotos')
     else if (!assigned[i].length) issues.push('fotos_por_asignar')
     if (!n.confident) issues.push('nombre_incierto')
-    const status = issues.some((x) => ['conteo_no_coincide', 'precio_compartido', 'varios_precios'].includes(x))
+    const status = issues.some((x) => ['conteo_no_coincide', 'precio_compartido', 'varios_precios', 'lista_no_encontrada'].includes(x))
       ? 'ambiguous'
       : issues.some((x) => ['sin_precio', 'sin_fotos', 'fotos_por_asignar', 'nombre_incierto'].includes(x))
         ? 'incomplete'
@@ -302,7 +356,7 @@ export function detectProducts(item) {
       status,
     }
   })
-  return { kind, reason: null, candidates, unassignedPhotoIds: remaining }
+  return { kind, reason: null, candidates, unassignedPhotoIds: remaining, confirmed: !!structure }
 }
 
 // Producto del catálogo de Meta: ya es 1 producto. Precio «Bs120.00», «BOB 120», «120.00 BOB».

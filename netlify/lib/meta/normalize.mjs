@@ -8,7 +8,11 @@ export const POST_FIELDS =
   'attachments{type,media_type,description,target{id},media{image{src,width,height}},' +
   'subattachments.limit(50){type,media_type,description,target{id},media{image{src,width,height}}}}'
 
-export const CATALOG_FIELDS = 'id,retailer_id,name,description,price,currency,availability,condition,image_url,additional_image_urls,url'
+// V7-M4: también «images», «image_cdn_urls» y «additional_image_cdn_urls»: los catálogos creados
+// automáticamente por Meta pueden tener ahí las fotos adicionales. Si la API rechazara alguno de esos
+// campos, la lectura reintenta con CATALOG_FIELDS_BASIC (los de M2).
+export const CATALOG_FIELDS = 'id,retailer_id,name,description,price,currency,availability,condition,image_url,additional_image_urls,images,image_cdn_urls,additional_image_cdn_urls,url'
+export const CATALOG_FIELDS_BASIC = 'id,retailer_id,name,description,price,currency,availability,condition,image_url,additional_image_urls,url'
 
 const MEDIA_TYPES = { photo: 'photo', image: 'photo', album: 'album', video: 'video', video_inline: 'video', video_autoplay: 'video', animated_image_video: 'video' }
 
@@ -68,8 +72,21 @@ export function normalizePost(post) {
   }
 }
 
+// Todas las imágenes de un producto del catálogo, sin repetir (la misma foto puede venir en varios campos).
+// Las URL del CDN de Meta («*_cdn_urls», listas de { key, value }) solo se usan si no hay otras: caducan.
+const urlKey = (u) => String(u).split('?')[0]
+const cdnValues = (v) => (Array.isArray(v) ? v.flat(2) : []).map((x) => (typeof x === 'string' ? x : x?.value)).filter((x) => typeof x === 'string' && /^https?:\/\//.test(x))
+export function catalogImages(p) {
+  const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && /^https?:\/\//.test(x)) : [])
+  const main = [p.image_url, ...strings(p.images), ...strings(p.additional_image_urls)].filter(Boolean)
+  const all = main.length > 1 ? main : [...main, ...cdnValues(p.image_cdn_urls), ...cdnValues(p.additional_image_cdn_urls)]
+  const seen = new Set()
+  return all.filter((u) => !seen.has(urlKey(u)) && seen.add(urlKey(u))).slice(0, 20)
+}
+const shortHash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12)
+
 export function normalizeCatalogProduct(p) {
-  const images = [p.image_url, ...(Array.isArray(p.additional_image_urls) ? p.additional_image_urls : [])].filter(Boolean)
+  const images = catalogImages(p)
   const extra = {
     retailer_id: p.retailer_id ?? null,
     price: p.price ?? null, // texto de Meta tal cual (p. ej. «Bs120.00»); se interpreta en M3
@@ -84,10 +101,11 @@ export function normalizeCatalogProduct(p) {
     message: p.name ? String(p.name) : '',
     created_time: null,
     updated_time: null,
-    media: images.map((src, i) => ({ id: `${p.id}:${i}`, type: 'photo', src, width: null, height: null })),
+    // id estable por foto (no por posición): si Meta cambia el orden, las fotos elegidas no se confunden
+    media: images.map((src) => ({ id: `${p.id}:${shortHash(urlKey(src))}`, type: 'photo', src, width: null, height: null })),
     extra,
     // Las URLs de imagen del catálogo son la identidad de la foto (no rotan como las del CDN de posts)
-    content_hash: contentHash({ message: p.name, mediaIds: images.map((u) => String(u).split('?')[0]), extra: JSON.stringify([extra.price, extra.availability, extra.description]) }),
+    content_hash: contentHash({ message: p.name, mediaIds: images.map(urlKey), extra: JSON.stringify([extra.price, extra.availability, extra.description]) }),
   }
 }
 

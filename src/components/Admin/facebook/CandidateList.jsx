@@ -1,9 +1,9 @@
 import React from 'react'
-import { PackageSearch, ImageOff } from 'lucide-react'
+import { PackageSearch, ImageOff, Pencil, Ban, RotateCcw, Plus, CheckCircle2, Copy } from 'lucide-react'
 import { CANDIDATE_STATUS, ISSUE_LABELS } from '../../../lib/metaSources.js'
 
-// V7-M3 — Productos detectados en una publicación (o producto del catálogo). Solo lectura: la edición,
-// dividir/unir y la asignación de fotos llegan en M4 (revisión).
+// V7-M3 — Productos detectados en una publicación (o producto del catálogo).
+// V7-M4 — «Revisar» abre la ficha (CandidateEditor); «Descartar» / «Restaurar»; «Agregar producto» a mano.
 const money = (v) => (v == null ? null : `Bs ${Number(v).toFixed(2)}`)
 
 function PhotoStrip({ ids, media, label }) {
@@ -32,13 +32,21 @@ function PhotoStrip({ ids, media, label }) {
   )
 }
 
-export default function CandidateList({ candidates, media, unassigned = [] }) {
+export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates }) {
   if (!candidates) return null
+  const addButton = onAdd && (
+    <button type="button" onClick={onAdd} className="inline-flex items-center gap-1 text-sm font-semibold text-coral-700 hover:underline" data-testid="fb-candidate-add">
+      <Plus size={14} aria-hidden="true" /> Agregar producto a mano
+    </button>
+  )
   if (!candidates.length)
     return (
-      <p className="flex items-center gap-2 rounded-2xl bg-ink/5 p-3 text-sm text-ink/60" data-testid="fb-candidates-none">
-        <PackageSearch size={16} aria-hidden="true" /> No se detectaron productos en esta publicación.
-      </p>
+      <div className="space-y-2">
+        <p className="flex items-center gap-2 rounded-2xl bg-ink/5 p-3 text-sm text-ink/60" data-testid="fb-candidates-none">
+          <PackageSearch size={16} aria-hidden="true" /> No se detectaron productos en esta publicación.
+        </p>
+        {addButton}
+      </div>
     )
   return (
     <div className="space-y-3" data-testid="fb-candidates">
@@ -49,8 +57,9 @@ export default function CandidateList({ candidates, media, unassigned = [] }) {
       <ul className="grid gap-3 lg:grid-cols-2">
         {candidates.map((c) => {
           const st = CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
+          const dup = duplicates?.(c)
           return (
-            <li key={c.id} className="space-y-2 rounded-2xl border border-ink/10 bg-white p-3" data-testid="fb-candidate">
+            <li key={c.id} className={`space-y-2 rounded-2xl border bg-white p-3 ${c.status === 'discarded' ? 'border-ink/5 opacity-60' : 'border-ink/10'}`} data-testid="fb-candidate">
               <div className="flex items-start justify-between gap-2">
                 <p className="font-semibold leading-snug">{c.name || <span className="italic text-ink/45">Sin nombre</span>}</p>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${st.cls}`}>{st.label}</span>
@@ -87,6 +96,16 @@ export default function CandidateList({ candidates, media, unassigned = [] }) {
                 <dt className="text-ink/50">Condición</dt>
                 <dd>{c.condition}</dd>
               </dl>
+              {c.reviewed_at && c.status !== 'discarded' && (
+                <p className="flex items-center gap-1 text-[11px] font-semibold text-[#2B7A5C]">
+                  <CheckCircle2 size={12} aria-hidden="true" /> Revisado{c.origin === 'manual' ? ' · agregado a mano' : ''}
+                </p>
+              )}
+              {dup && (
+                <p className="flex items-center gap-1 text-[11px] font-semibold text-coral-700" data-testid="fb-duplicate">
+                  <Copy size={12} aria-hidden="true" /> Posible duplicado: {[dup.inStore && 'ya existe en la tienda', dup.otherCandidates && `se repite en ${dup.otherCandidates} ficha(s) más`].filter(Boolean).join(' · ')}
+                </p>
+              )}
               {c.issues?.length > 0 && (
                 <ul className="flex flex-wrap gap-1" aria-label="Pendientes">
                   {c.issues.map((i) => (
@@ -98,13 +117,28 @@ export default function CandidateList({ candidates, media, unassigned = [] }) {
               )}
               <PhotoStrip ids={c.photo_ids} media={media} label="Fotos asignadas" />
               <PhotoStrip ids={c.suggested_photo_ids} media={media} label="Foto sugerida (por orden, a confirmar)" />
+              {(onEdit || onDiscard) && c.status !== 'imported' && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-ink/5 pt-2 text-sm">
+                  {onEdit && c.status !== 'discarded' && (
+                    <button type="button" onClick={() => onEdit(c)} className="inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline" data-testid="fb-candidate-edit">
+                      <Pencil size={14} aria-hidden="true" /> {c.reviewed_at ? 'Editar revisión' : 'Revisar'}
+                    </button>
+                  )}
+                  {onDiscard && (
+                    <button type="button" onClick={() => onDiscard(c, c.status !== 'discarded')} className="inline-flex items-center gap-1 text-ink/60 hover:underline" data-testid="fb-candidate-discard">
+                      {c.status === 'discarded' ? <RotateCcw size={14} aria-hidden="true" /> : <Ban size={14} aria-hidden="true" />} {c.status === 'discarded' ? 'Restaurar' : 'Descartar'}
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           )
         })}
       </ul>
       {unassigned.length > 0 && candidates.length > 1 && (
-        <PhotoStrip ids={unassigned} media={media} label={`Fotos sin asignar (${unassigned.length}): se asignan al revisar`} />
+        <PhotoStrip ids={unassigned} media={media} label={`Fotos sin asignar (${unassigned.length}): se eligen en «Revisar»`} />
       )}
+      {addButton}
     </div>
   )
 }

@@ -2,6 +2,8 @@
 import { supabase } from './supabase.js'
 
 export const ITEMS_PAGE_SIZE = 20
+// = DETECTOR_VERSION de netlify/lib/meta/detect.mjs (lo detectado con una versión anterior cuenta como pendiente)
+export const DETECTOR_VERSION = 2
 export const SOURCE_TEXT = {
   post: { title: 'Publicaciones', one: 'publicación', many: 'publicaciones', action: 'Buscar publicaciones' },
   catalog: { title: 'Catálogo', one: 'producto del catálogo', many: 'productos del catálogo', action: 'Leer catálogo' },
@@ -44,16 +46,19 @@ export async function latestRun(source, client = supabase) {
 // «%», «_» y «\» se buscan literalmente
 export const likePattern = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 
-export async function listSourceItems({ source, filter = 'all', q = '', page = 1, since = null, relevance = null, detected = 'any', pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
+export async function listSourceItems({ source, filter = 'all', q = '', page = 1, since = null, relevance = null, detected = 'any', confirmed = 'all', pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
   let query = client
     .from('meta_source_items')
-    .select('id,external_id,permalink,message,created_time,media,extra,status,first_seen,last_changed,candidate_count,relevance,relevance_reason,relevance_override', { count: 'exact' })
+    .select('id,external_id,permalink,message,created_time,media,extra,status,first_seen,last_changed,candidate_count,relevance,relevance_reason,relevance_override,structure_override,structure_confirmed_by,structure_confirmed_at', { count: 'exact' })
     .eq('source', source)
   // V7-M3: catálogo por relevancia; publicaciones por cantidad de productos detectados
   if (relevance && relevance !== 'all') query = query.eq('relevance', relevance)
   if (detected === '0') query = query.eq('candidate_count', 0)
   else if (detected === '1') query = query.eq('candidate_count', 1)
   else if (detected === 'many') query = query.gt('candidate_count', 1)
+  // V7-M4: estructura confirmada a mano
+  if (confirmed === 'pending') query = query.is('structure_override', null)
+  else if (confirmed === 'confirmed') query = query.not('structure_override', 'is', null)
   if (filter === 'missing') query = query.eq('status', 'missing')
   else if (filter !== 'all') query = query.eq('status', 'active')
   if (filter === 'new' && since) query = query.gte('first_seen', since)
@@ -88,7 +93,7 @@ export async function runFetchLoop({ source, resumeRunId = null, call, onProgres
 export const CANDIDATE_STATUS = {
   ready: { label: 'Lista', cls: 'bg-mint-100 text-[#2B7A5C]' },
   incomplete: { label: 'Incompleta', cls: 'bg-sun-100 text-ink' },
-  ambiguous: { label: 'Ambigua', cls: 'bg-coral-100 text-coral-700' },
+  ambiguous: { label: 'Con dudas', cls: 'bg-coral-100 text-coral-700' },
   needs_review: { label: 'Por revisar', cls: 'bg-ink/10 text-ink/70' },
   discarded: { label: 'Descartada', cls: 'bg-ink/10 text-ink/50' },
   imported: { label: 'Importada', cls: 'bg-navy-500 text-white' },
@@ -103,6 +108,11 @@ export const ISSUE_LABELS = {
   varios_precios: 'Varios precios',
   conteo_no_coincide: 'El número de productos no coincide',
   puede_ser_coleccion: '¿Colección o por separado?',
+  // V7-M4
+  confirmar_estructura: '¿Un producto o varios? Confirma la publicación',
+  lista_no_encontrada: 'Marcada «varios», pero no hay lista en el texto',
+  sin_nombre: 'Sin nombre',
+  sin_categoria: 'Sin categoría',
 }
 
 export const RELEVANCE_FILTERS = [
@@ -123,7 +133,7 @@ export async function candidatesFor(itemIds, client = supabase) {
   if (!itemIds.length) return map
   const { data, error } = await client
     .from('meta_candidates')
-    .select('id,source_item_id,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,condition,variant,photo_ids,suggested_photo_ids,issues,status')
+    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin')
     .in('source_item_id', itemIds)
     .order('ordinal', { ascending: true })
   if (error) throw error
@@ -140,16 +150,17 @@ const headCount = async (q) => {
 export async function detectionStats(source, client = supabase) {
   const items = () => client.from('meta_source_items').select('id', { count: 'exact', head: true }).eq('source', source)
   const cands = () => client.from('meta_candidates').select('id', { count: 'exact', head: true }).eq('source', source)
-  const [pending, candidates, ready, incomplete, ambiguous, none, many] = await Promise.all([
-    headCount(items().eq('needs_detection', true)),
+  const [pending, candidates, ready, incomplete, ambiguous, none, many, unconfirmed] = await Promise.all([
+    headCount(items().or(`needs_detection.eq.true,detected_version.lt.${DETECTOR_VERSION}`)),
     headCount(cands()),
     headCount(cands().eq('status', 'ready')),
     headCount(cands().eq('status', 'incomplete')),
     headCount(cands().eq('status', 'ambiguous')),
     headCount(items().eq('candidate_count', 0)),
     headCount(items().gt('candidate_count', 1)),
+    source === 'post' ? headCount(items().is('structure_override', null).not('candidate_count', 'is', null)) : 0,
   ])
-  return { pending, candidates, ready, incomplete, ambiguous, none, many }
+  return { pending, candidates, ready, incomplete, ambiguous, none, many, unconfirmed }
 }
 
 export async function relevanceStats(client = supabase) {
@@ -174,4 +185,105 @@ export async function runDetectLoop({ source, force = false, call, onProgress, m
     if (!r.hasMore || !r.items || i >= maxRounds) return total
     r = await call({ action: 'detect', source })
   }
+}
+
+// ---------------------------------------------------------------------------
+// V7-M4 — Revisión
+// ---------------------------------------------------------------------------
+export const STRUCTURE_OPTIONS = [
+  { id: 'multi', label: 'Varios productos' },
+  { id: 'single', label: 'Un producto' },
+  { id: 'none', label: 'Sin productos' },
+]
+export const CONFIRMED_FILTERS = [
+  { id: 'all', label: 'Todas' },
+  { id: 'pending', label: 'Sin confirmar' },
+  { id: 'confirmed', label: 'Confirmadas' },
+]
+export const REVIEW_FILTERS = [
+  { id: 'ready', label: 'Listos para importar' },
+  { id: 'incomplete', label: 'Por completar' },
+  { id: 'ambiguous', label: 'Con dudas' },
+  { id: 'discarded', label: 'Descartados' },
+]
+
+export async function loadCategories(client = supabase) {
+  const { data, error } = await client.from('categories').select('id,name').order('name')
+  if (error) throw error
+  return data || []
+}
+
+export async function listCandidates({ status = 'incomplete', source = 'all', reviewed = 'all', q = '', page = 1, pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
+  let query = client
+    .from('meta_candidates')
+    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at', { count: 'exact' })
+    .eq('status', status)
+  if (source !== 'all') query = query.eq('source', source)
+  if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
+  else if (reviewed === 'no') query = query.is('reviewed_at', null)
+  if (q.trim()) query = query.ilike('name', likePattern(q))
+  const from = (Math.max(1, page) - 1) * pageSize
+  const { data, error, count } = await query.order('created_at', { ascending: false }).order('ordinal', { ascending: true }).order('id').range(from, from + pageSize - 1)
+  if (error) throw error
+  const rows = data || []
+  // Publicación o producto del catálogo de cada ficha (texto, fotos y enlace)
+  const ids = [...new Set(rows.map((r) => r.source_item_id))]
+  const items = new Map()
+  if (ids.length) {
+    const { data: its, error: e2 } = await client.from('meta_source_items').select('id,source,external_id,message,permalink,media,extra,created_time').in('id', ids)
+    if (e2) throw e2
+    ;(its || []).forEach((i) => items.set(i.id, i))
+  }
+  return { rows, items, count: count ?? 0, pages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) }
+}
+
+export async function reviewCounts(client = supabase) {
+  const q = (st) => client.from('meta_candidates').select('id', { count: 'exact', head: true }).eq('status', st)
+  const [ready, incomplete, ambiguous, discarded] = await Promise.all(['ready', 'incomplete', 'ambiguous', 'discarded'].map((st) => headCount(q(st))))
+  return { ready, incomplete, ambiguous, discarded }
+}
+
+// Nombre normalizado para comparar: sin tildes, mayúsculas, emojis ni signos
+export const nameKey = (s) =>
+  String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+// Posibles duplicados: mismo nombre en otra ficha (de otra publicación o del catálogo) o en un producto de la tienda
+export async function loadDuplicateIndex(client = supabase) {
+  const index = new Map() // nameKey → { candidates: [{ id, source_item_id, source }], products: [name] }
+  const add = (k, field, v) => {
+    if (!k || k.length < 4) return
+    const e = index.get(k) || { candidates: [], products: [] }
+    e[field].push(v)
+    index.set(k, e)
+  }
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await client.from('meta_candidates').select('id,name,source_item_id,source,status').neq('status', 'discarded').order('id').range(from, from + 999)
+    if (error) throw error
+    ;(data || []).forEach((c) => add(nameKey(c.name), 'candidates', c))
+    if (!data || data.length < 1000) break
+  }
+  const { data: prods, error: e2 } = await client.from('products').select('id,name')
+  if (e2) throw e2
+  ;(prods || []).forEach((p) => add(nameKey(p.name), 'products', p.name))
+  return index
+}
+
+export function duplicateInfo(index, cand) {
+  const e = index?.get(nameKey(cand?.name))
+  if (!e) return null
+  const others = e.candidates.filter((c) => c.id !== cand.id && c.source_item_id !== cand.source_item_id)
+  if (!others.length && !e.products.length) return null
+  return { otherCandidates: others.length, inStore: e.products.length > 0 }
+}
+
+// Enlaces de un producto del catálogo en Facebook (V7-M4, punto F). Meta no documenta un enlace oficial a la ficha:
+// se ofrecen los dos posibles y la propietaria confirma cuál abre la publicación.
+export function catalogLinks(item) {
+  const links = [{ href: `https://www.facebook.com/commerce/products/${encodeURIComponent(item.external_id)}/`, label: 'Ver producto en Facebook' }]
+  const rid = String(item?.extra?.retailer_id || '')
+  if (/^\d{8,}$/.test(rid)) links.push({ href: `https://www.facebook.com/marketplace/item/${rid}/`, label: 'Ver en Marketplace' })
+  const url = item?.permalink || ''
+  // El enlace del catálogo se muestra solo si no es la portada de la página (ese era el problema del punto F)
+  if (/^https?:\/\//.test(url) && !/^https?:\/\/(www\.|m\.)?facebook\.com\/[^/?#]+\/?(\?.*)?$/i.test(url)) links.push({ href: url, label: 'Enlace del catálogo' })
+  return links
 }

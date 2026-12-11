@@ -14,7 +14,7 @@ export function logError(where, e) {
 }
 
 export function errorResponse(where, e) {
-  if (e instanceof HttpError) return json(e.status, { error: e.code, message: e.message })
+  if (e instanceof HttpError) return json(e.status, { error: e.code, message: e.message, ...(e.extra || {}) })
   logError(where, e)
   return json(500, { error: 'internal', message: 'Error interno. Revisa el registro de funciones en Netlify.' })
 }

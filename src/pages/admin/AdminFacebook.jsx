@@ -1,21 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Facebook, RefreshCw, Plug, Newspaper, ShoppingBag } from 'lucide-react'
+import { Facebook, RefreshCw, Plug, Newspaper, ShoppingBag, ClipboardCheck } from 'lucide-react'
 import Spinner from '../../components/UI/Spinner.jsx'
 import ConnectionPanel, { CALL_ERRORS } from '../../components/Admin/facebook/ConnectionPanel.jsx'
 import SourceItemsPanel from '../../components/Admin/facebook/SourceItemsPanel.jsx'
+import ReviewPanel from '../../components/Admin/facebook/ReviewPanel.jsx'
 import { getMetaStatus, metaResultMessage, connectionView } from '../../lib/metaApi.js'
 
 // V7 — Panel → «Facebook». El navegador nunca recibe tokens: todo pasa por las funciones de Netlify.
 //   M1: pestaña «Conexión» (OAuth oficial, estado, desconectar).
 //   M2: pestañas «Publicaciones» y «Catálogo»: leer lo que hay en Facebook y revisarlo (sin crear productos).
-// La detección de productos, la revisión y la importación llegan en M3–M5.
+//   M3: detección de productos y filtro del catálogo.  M4: pestaña «Revisión» y confirmación por publicación.
+// La importación llega en M5.
 
 const TABS = [
   { id: 'conexion', label: 'Conexión', icon: Plug },
   { id: 'publicaciones', label: 'Publicaciones', icon: Newspaper, source: 'post' },
   { id: 'catalogo', label: 'Catálogo', icon: ShoppingBag, source: 'catalog' },
+  { id: 'revision', label: 'Revisión', icon: ClipboardCheck }, // V7-M4
 ]
 
 export default function AdminFacebook() {
@@ -78,7 +81,7 @@ export default function AdminFacebook() {
       </h1>
       <p className="mb-5 max-w-3xl text-sm text-ink/60">
         Lee las publicaciones de la página de la tienda (y el catálogo, si Meta lo permite) para preparar productos en borrador. En esta
-        etapa solo se leen y se revisan: todavía no se crea ningún producto.
+        etapa se leen, se detectan y se revisan: todavía no se crea ningún producto en la tienda.
       </p>
 
       {!status && !loadError && <Spinner label="Consultando la conexión…" />}
@@ -95,7 +98,7 @@ export default function AdminFacebook() {
 
       {status && !loadError && (
         <>
-          <div role="tablist" aria-label="Secciones del módulo de Facebook" className="mb-6 flex max-w-xl gap-1 overflow-x-auto rounded-full bg-ink/5 p-1">
+          <div role="tablist" aria-label="Secciones del módulo de Facebook" className="mb-6 flex max-w-2xl gap-1 overflow-x-auto rounded-full bg-ink/5 p-1">
             {TABS.map((t, i) => {
               const selected = t.id === active.id
               return (
@@ -124,6 +127,8 @@ export default function AdminFacebook() {
           <div role="tabpanel" id={`fb-panel-${active.id}`} aria-labelledby={`fb-tab-${active.id}`}>
             {active.source ? (
               <SourceItemsPanel key={active.source} source={active.source} status={status} connected={connected} />
+            ) : active.id === 'revision' ? (
+              <ReviewPanel />
             ) : (
               <div className="max-w-3xl space-y-6">
                 <ConnectionPanel status={status} reload={load} />

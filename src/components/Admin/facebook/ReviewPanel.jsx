@@ -1,0 +1,263 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import toast from 'react-hot-toast'
+import { Search, Pencil, Ban, RotateCcw, ExternalLink, ImageOff, Copy, CheckCircle2, Info } from 'lucide-react'
+import Spinner from '../../UI/Spinner.jsx'
+import { metaCandidates } from '../../../lib/metaApi.js'
+import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, catalogLinks } from '../../../lib/metaSources.js'
+import CandidateEditor from './CandidateEditor.jsx'
+import { CALL_ERRORS } from './ConnectionPanel.jsx'
+
+// V7-M4 — Pestaña «Revisión»: todos los productos propuestos (de publicaciones y del catálogo) en una lista,
+// por estado. Aquí se corrige cada ficha antes de importarla. La importación (borradores en Productos) es M5.
+
+const money = (v) => (v == null ? null : `Bs ${Number(v).toFixed(2)}`)
+
+function Row({ c, item, categoryName, dup, onEdit, onDiscard }) {
+  const st = CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
+  const ids = c.photo_ids?.length ? c.photo_ids : c.suggested_photo_ids || []
+  const media = item?.media || []
+  const thumb = media.find((m) => m.id === ids[0])?.src || media.find((m) => m.src)?.src
+  const link = item ? (c.source === 'post' ? item.permalink && { href: item.permalink, label: 'Ver publicación' } : catalogLinks(item)[0]) : null
+  return (
+    <li className="card flex gap-4 p-4" data-testid="fb-review-row">
+      {thumb ? (
+        <img src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-20 shrink-0 rounded-2xl bg-ink/5 object-cover" />
+      ) : (
+        <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-ink/5 text-ink/30" aria-hidden="true">
+          <ImageOff size={22} />
+        </span>
+      )}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="font-semibold leading-snug">{c.name || <span className="italic text-ink/45">Sin nombre</span>}</p>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${st.cls}`}>{st.label}</span>
+        </div>
+        <p className="flex flex-wrap gap-x-3 text-xs text-ink/60">
+          <span className={c.price == null ? 'italic' : 'font-semibold text-coral-700'}>{money(c.price) || 'Sin precio'}</span>
+          <span>{categoryName || (c.category_hint ? `Sugerida: ${c.category_hint}` : 'Sin categoría')}</span>
+          <span>{c.condition}</span>
+          <span>Stock {c.stock ?? 0}</span>
+          <span>{ids.length} imagen{ids.length === 1 ? '' : 'es'}</span>
+          <span className="text-ink/45">{c.source === 'catalog' ? 'Catálogo' : 'Publicación'}{c.origin === 'manual' ? ' · a mano' : ''}</span>
+        </p>
+        {c.issues?.length > 0 && c.status !== 'discarded' && (
+          <ul className="flex flex-wrap gap-1" aria-label="Pendientes">
+            {c.issues.map((i) => (
+              <li key={i} className="rounded-full bg-ink/5 px-2 py-0.5 text-[11px] text-ink/70">
+                {ISSUE_LABELS[i] || i}
+              </li>
+            ))}
+          </ul>
+        )}
+        {c.reviewed_at && c.status !== 'discarded' && (
+          <p className="flex items-center gap-1 text-[11px] font-semibold text-[#2B7A5C]">
+            <CheckCircle2 size={12} aria-hidden="true" /> Revisado{c.reviewed_by ? ` por ${c.reviewed_by}` : ''}
+          </p>
+        )}
+        {dup && (
+          <p className="flex items-center gap-1 text-[11px] font-semibold text-coral-700" data-testid="fb-duplicate">
+            <Copy size={12} aria-hidden="true" /> Posible duplicado: {[dup.inStore && 'ya existe en la tienda', dup.otherCandidates && `se repite en ${dup.otherCandidates} ficha(s) más`].filter(Boolean).join(' · ')}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {c.status !== 'discarded' && c.status !== 'imported' && (
+            <button type="button" onClick={() => onEdit(c, item)} className="inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline" data-testid="fb-review-edit">
+              <Pencil size={14} aria-hidden="true" /> {c.reviewed_at ? 'Editar revisión' : 'Revisar'}
+            </button>
+          )}
+          {c.status !== 'imported' && (
+            <button type="button" onClick={() => onDiscard(c, c.status !== 'discarded')} className="inline-flex items-center gap-1 text-ink/60 hover:underline">
+              {c.status === 'discarded' ? <RotateCcw size={14} aria-hidden="true" /> : <Ban size={14} aria-hidden="true" />} {c.status === 'discarded' ? 'Restaurar' : 'Descartar'}
+            </button>
+          )}
+          {link && (
+            <a href={link.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink">
+              <ExternalLink size={14} aria-hidden="true" /> {link.label}
+            </a>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
+
+export default function ReviewPanel() {
+  const [status, setStatus] = useState('incomplete')
+  const [source, setSource] = useState('all')
+  const [reviewed, setReviewed] = useState('all')
+  const [q, setQ] = useState('')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [list, setList] = useState(null)
+  const [counts, setCounts] = useState(null)
+  const [error, setError] = useState(null)
+  const [categories, setCategories] = useState([])
+  const [dupIndex, setDupIndex] = useState(null)
+  const [editing, setEditing] = useState(null)
+
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const [l, c] = await Promise.all([listCandidates({ status, source, reviewed, q: query, page }), reviewCounts()])
+      setList(l)
+      setCounts(c)
+    } catch (e) {
+      console.error(e)
+      setError(/category_id|stock|origin/.test(e?.message || '') ? 'Falta ejecutar la migración 023_v7_meta_review.sql en Supabase.' : 'No se pudo cargar la lista.')
+    }
+  }, [status, source, reviewed, query, page])
+
+  const loadDupes = useCallback(() => loadDuplicateIndex().then(setDupIndex).catch(() => setDupIndex(null)), [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+  useEffect(() => {
+    loadCategories().then(setCategories).catch(() => setCategories([]))
+    loadDupes()
+  }, [loadDupes])
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQuery(q)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(t)
+  }, [q])
+
+  const catName = (id) => categories.find((k) => k.id === id)?.name
+
+  const onDiscard = async (c, discard) => {
+    try {
+      await metaCandidates({ action: 'candidate-discard', ids: [c.id], discarded: discard })
+      await load()
+      loadDupes()
+      toast(
+        (t) => (
+          <span className="flex items-center gap-3">
+            {discard ? 'Producto descartado.' : 'Producto restaurado.'}
+            <button
+              type="button"
+              className="font-semibold text-coral-700 underline"
+              onClick={async () => {
+                toast.dismiss(t.id)
+                await metaCandidates({ action: 'candidate-discard', ids: [c.id], discarded: !discard })
+                await load()
+              }}
+            >
+              Deshacer
+            </button>
+          </span>
+        ),
+        { duration: 8000 },
+      )
+    } catch (e) {
+      toast.error(CALL_ERRORS[e.code] || e.message || 'No se pudo cambiar')
+    }
+  }
+
+  const chip = (active) => `whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition ${active ? 'bg-white text-ink shadow-sm' : 'text-ink/60 hover:text-ink'}`
+
+  return (
+    <div className="space-y-5" data-testid="fb-review">
+      <p className="flex gap-2 rounded-2xl bg-ink/5 p-4 text-sm text-ink/70">
+        <Info size={18} className="shrink-0" aria-hidden="true" />
+        <span>
+          Corrige cada producto con los mismos datos del formulario de Productos. Queda <strong>listo para importar</strong> cuando tiene nombre,
+          categoría, precio y condición. La importación como borrador (no visible en la tienda hasta que lo actives) llega en la próxima entrega.
+        </span>
+      </p>
+
+      <div className="flex flex-wrap gap-1 rounded-full bg-ink/5 p-1 sm:w-fit" role="group" aria-label="Estado de los productos" data-testid="fb-review-status">
+        {REVIEW_FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            aria-pressed={status === f.id}
+            onClick={() => {
+              setStatus(f.id)
+              setPage(1)
+            }}
+            className={chip(status === f.id)}
+          >
+            {f.label}
+            {counts ? ` (${counts[f.id]})` : ''}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <label className="relative flex-1">
+          <span className="sr-only">Buscar por nombre</span>
+          <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink/40" aria-hidden="true" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre…" className="input-field pl-10" data-testid="fb-review-search" />
+        </label>
+        <label className="sm:w-44">
+          <span className="sr-only">Origen</span>
+          <select value={source} onChange={(e) => (setSource(e.target.value), setPage(1))} className="input-field">
+            <option value="all">Publicaciones y catálogo</option>
+            <option value="post">Solo publicaciones</option>
+            <option value="catalog">Solo catálogo</option>
+          </select>
+        </label>
+        <label className="sm:w-40">
+          <span className="sr-only">Revisión</span>
+          <select value={reviewed} onChange={(e) => (setReviewed(e.target.value), setPage(1))} className="input-field" data-testid="fb-review-reviewed">
+            <option value="all">Revisados o no</option>
+            <option value="no">Sin revisar</option>
+            <option value="yes">Revisados</option>
+          </select>
+        </label>
+      </div>
+
+      {error && (
+        <p role="alert" className="card p-4 text-sm text-coral-700">
+          {error}
+        </p>
+      )}
+      {!list && !error && <Spinner label="Cargando productos…" />}
+      {list && (
+        <>
+          <p className="text-sm text-ink/60" data-testid="fb-review-count">
+            {list.count} producto{list.count === 1 ? '' : 's'}
+          </p>
+          {list.rows.length === 0 ? (
+            <p className="card p-6 text-center text-sm text-ink/60">No hay productos con este filtro.</p>
+          ) : (
+            <ul className="space-y-3">
+              {list.rows.map((c) => (
+                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} />
+              ))}
+            </ul>
+          )}
+          {list.pages > 1 && (
+            <nav aria-label="Paginación" className="flex items-center justify-center gap-3 pt-2">
+              <button type="button" className="btn-secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                Anterior
+              </button>
+              <span className="text-sm text-ink/60">
+                Página {page} de {list.pages}
+              </span>
+              <button type="button" className="btn-secondary" disabled={page >= list.pages} onClick={() => setPage((p) => p + 1)}>
+                Siguiente
+              </button>
+            </nav>
+          )}
+        </>
+      )}
+
+      {editing && (
+        <CandidateEditor
+          candidate={editing.candidate}
+          item={editing.item}
+          categories={categories}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null)
+            await load()
+            loadDupes()
+          }}
+        />
+      )}
+    </div>
+  )
+}

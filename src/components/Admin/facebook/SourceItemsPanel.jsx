@@ -1,19 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2, PackageSearch, Ban, Check, Wand2 } from 'lucide-react'
+import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2, PackageSearch, Ban, Check, Wand2, CheckCircle2, ListChecks } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
 import { metaFetch, metaCandidates } from '../../../lib/metaApi.js'
 import {
   latestRun, listSourceItems, runFetchLoop, ITEM_FILTERS, SOURCE_TEXT,
   candidatesFor, detectionStats, relevanceStats, runDetectLoop, RELEVANCE_FILTERS, DETECTED_FILTERS,
+  STRUCTURE_OPTIONS, CONFIRMED_FILTERS, loadCategories, catalogLinks, loadDuplicateIndex, duplicateInfo,
 } from '../../../lib/metaSources.js'
 import { CALL_ERRORS, fmt } from './ConnectionPanel.jsx'
 import CandidateList from './CandidateList.jsx'
 import CatalogRulesCard from './CatalogRulesCard.jsx'
+import CandidateEditor from './CandidateEditor.jsx'
 
 // V7-M2 — Pestañas «Publicaciones» y «Catálogo»: leer de Facebook por lotes (se puede detener y continuar)
 // y revisar lo leído con filtros y paginación. No crea ni modifica productos de la tienda.
 // V7-M3: productos detectados por publicación, filtro del catálogo por reglas y «Mantener» / «Descartar».
+// V7-M4: confirmar a mano «Varios / Un / Sin productos» por publicación y revisar cada ficha (CandidateEditor).
 
 const FETCH_ERRORS = {
   ...CALL_ERRORS,
@@ -73,7 +76,44 @@ function Thumb({ media }) {
   return <img src={first.src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="h-20 w-20 shrink-0 rounded-2xl bg-ink/5 object-cover" />
 }
 
-function ItemRow({ item, source, since, candidates, onOverride }) {
+// V7-M4 — «¿Cuántos productos tiene esta publicación?» Confirmación manual que gana a la detección automática
+function StructureControl({ item, onStructure }) {
+  const detected = item.candidate_count > 1 ? 'multi' : item.candidate_count === 1 ? 'single' : 'none'
+  const current = item.structure_override || detected
+  const confirmed = !!item.structure_override
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink/5 pt-3 text-xs" data-testid="fb-structure">
+      <span className="font-semibold text-ink/60">¿Cuántos productos tiene?</span>
+      <div className="flex gap-1 rounded-full bg-ink/5 p-0.5" role="group" aria-label="Productos en esta publicación">
+        {STRUCTURE_OPTIONS.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            aria-pressed={current === o.id}
+            onClick={() => onStructure(item, o.id)}
+            className={`rounded-full px-3 py-1 font-semibold transition ${current === o.id ? (confirmed ? 'bg-navy-500 text-white' : 'bg-white text-ink shadow-sm') : 'text-ink/55 hover:text-ink'}`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      {confirmed ? (
+        <>
+          <span className="inline-flex items-center gap-1 font-semibold text-[#2B7A5C]" title={item.structure_confirmed_by ? `Confirmada por ${item.structure_confirmed_by}` : undefined}>
+            <CheckCircle2 size={13} aria-hidden="true" /> Confirmada
+          </span>
+          <button type="button" onClick={() => onStructure(item, null)} className="text-ink/50 hover:underline">
+            Volver a automático
+          </button>
+        </>
+      ) : (
+        <span className="text-ink/45">Detección automática · elige una opción para confirmarla</span>
+      )}
+    </div>
+  )
+}
+
+function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates }) {
   const [open, setOpen] = useState(false)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
   const others = (item.media || []).length - photos.length
@@ -134,14 +174,23 @@ function ItemRow({ item, source, since, candidates, onOverride }) {
                 )}
               </>
             )}
-            {item.permalink && (
+            {source === 'post' && item.permalink && (
               <a href={item.permalink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink">
                 <ExternalLink size={14} aria-hidden="true" /> Ver en Facebook
               </a>
             )}
+            {source === 'catalog' &&
+              catalogLinks(item).map((l) => (
+                <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink" data-testid="fb-catalog-link">
+                  <ExternalLink size={14} aria-hidden="true" /> {l.label}
+                </a>
+              ))}
           </div>
         </div>
       </div>
+      {source === 'post' && onStructure && item.candidate_count != null && (
+        <StructureControl item={item} onStructure={onStructure} />
+      )}
       {open && (
         <div className="mt-4 space-y-3 border-t border-ink/10 pt-4 text-sm">
           {source === 'catalog' && item.extra?.description && <p className="whitespace-pre-line text-ink/70">{item.extra.description}</p>}
@@ -166,6 +215,10 @@ function ItemRow({ item, source, since, candidates, onOverride }) {
             <CandidateList
               candidates={candidates}
               media={item.media}
+              onEdit={onEdit ? (c) => onEdit(c, item) : null}
+              onDiscard={onDiscard}
+              onAdd={onAdd && source === 'post' ? () => onAdd(item) : null}
+              duplicates={duplicates}
               unassigned={(item.media || []).filter((m) => m.type === 'photo' && m.id && !(candidates || []).some((c) => c.photo_ids?.includes(m.id))).map((m) => m.id)}
             />
           )}
@@ -199,6 +252,10 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const [stats, setStats] = useState(null)
   const [relStats, setRelStats] = useState(null)
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [confirmed, setConfirmed] = useState('all')
+  const [categories, setCategories] = useState([])
+  const [editing, setEditing] = useState(null) // { candidate, item }
+  const [dupIndex, setDupIndex] = useState(null)
 
   const catalogMissing = isCatalog && !status.catalogConfigured
   const since = run?.startedAt || null
@@ -225,7 +282,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const loadList = useCallback(async () => {
     setListError(null)
     try {
-      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog ? relevance : null, detected: isCatalog ? 'any' : detected })
+      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog ? relevance : null, detected: isCatalog ? 'any' : detected, confirmed: isCatalog ? 'all' : confirmed })
       setList(res)
       setCands(await candidatesFor(res.rows.map((r) => r.id)).catch(() => new Map()))
     } catch (e) {
@@ -239,12 +296,19 @@ export default function SourceItemsPanel({ source, status, connected }) {
             : 'No se pudo cargar la lista.',
       )
     }
-  }, [source, filter, query, page, since, relevance, detected, isCatalog])
+  }, [source, filter, query, page, since, relevance, detected, confirmed, isCatalog])
 
   useEffect(() => {
     loadRun()
     loadStats()
   }, [loadRun, loadStats])
+
+  // V7-M4: categorías reales (para la ficha) e índice de nombres (posibles duplicados)
+  const loadDupes = useCallback(() => loadDuplicateIndex().then(setDupIndex).catch(() => setDupIndex(null)), [])
+  useEffect(() => {
+    loadCategories().then(setCategories).catch(() => setCategories([]))
+    loadDupes()
+  }, [loadDupes])
 
   useEffect(() => {
     if (run !== undefined) loadList()
@@ -356,6 +420,90 @@ export default function SourceItemsPanel({ source, status, connected }) {
     }
   }
 
+  // ---- V7-M4: estructura por publicación y revisión de fichas ----
+  const undoToast = (text, undo) =>
+    toast(
+      (t) => (
+        <span className="flex items-center gap-3">
+          {text}
+          <button
+            type="button"
+            className="font-semibold text-coral-700 underline"
+            onClick={async () => {
+              toast.dismiss(t.id)
+              await undo()
+              toast.success('Cambio deshecho')
+            }}
+          >
+            Deshacer
+          </button>
+        </span>
+      ),
+      { duration: 8000 },
+    )
+
+  const applyStructure = async (body, text) => {
+    const r = await metaCandidates(body)
+    await runDetectLoop({ source: 'post', call: metaCandidates })
+    await refreshAll()
+    if (r.changed)
+      undoToast(text(r.changed), async () => {
+        await metaCandidates({ action: 'structure', items: r.previous })
+        await runDetectLoop({ source: 'post', call: metaCandidates })
+        await refreshAll()
+      })
+  }
+
+  const onStructure = async (item, value) => {
+    const reviewed = (cands.get(item.id) || []).filter((c) => c.reviewed_at && c.origin !== 'manual' && c.status !== 'discarded').length
+    if (reviewed && !window.confirm(`Esta publicación tiene ${reviewed} producto(s) ya revisado(s): se conservan tal cual y se agregan las fichas nuevas. ¿Continuar?`)) return
+    try {
+      const label = STRUCTURE_OPTIONS.find((o) => o.id === value)?.label
+      await applyStructure({ action: 'structure', items: [{ id: item.id, value }] }, () => (value ? `Confirmada: ${label}.` : 'Vuelve a la detección automática.'))
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo confirmar')
+    }
+  }
+
+  const bulkConfirm = async () => {
+    const n = stats?.unconfirmed || 0
+    if (!window.confirm(`¿Confirmar como están las publicaciones sin confirmar${detected !== 'any' || query ? ' de este filtro' : ''}? Cada una queda con la cantidad que muestra ahora. Podrás deshacerlo o cambiar cualquiera después.`)) return
+    setBulkBusy(true)
+    try {
+      await applyStructure({ action: 'structure-confirm-query', detected, q: query }, (c) => `${c} publicaciones confirmadas.`)
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo confirmar')
+    } finally {
+      setBulkBusy(false)
+    }
+    return n
+  }
+
+  const onEdit = (candidate, item) => setEditing({ candidate, item })
+  const onDiscard = async (c, discard) => {
+    try {
+      await metaCandidates({ action: 'candidate-discard', ids: [c.id], discarded: discard })
+      await refreshAll()
+      loadDupes()
+      undoToast(discard ? 'Producto descartado.' : 'Producto restaurado.', async () => {
+        await metaCandidates({ action: 'candidate-discard', ids: [c.id], discarded: !discard })
+        await refreshAll()
+      })
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo cambiar')
+    }
+  }
+  const onAdd = async (item) => {
+    try {
+      const { candidate } = await metaCandidates({ action: 'candidate-create', sourceItemId: item.id })
+      await refreshAll()
+      setEditing({ candidate, item })
+    } catch (e) {
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudo agregar')
+    }
+  }
+  const duplicates = useCallback((c) => duplicateInfo(dupIndex, c), [dupIndex])
+
   const canResume = run && run.hasMore && (run.status === 'partial' || run.status === 'running')
   const disabledReason = !connected ? 'Primero conecta la página en la pestaña Conexión.' : null
   const busy = fetching || !!detecting
@@ -388,12 +536,12 @@ export default function SourceItemsPanel({ source, status, connected }) {
                 <p className="flex flex-wrap items-center gap-x-2 font-semibold">
                   <PackageSearch size={16} aria-hidden="true" /> Productos detectados: {stats.candidates}
                   <span className="font-normal text-ink/60">
-                    · Listos: {stats.ready} · Incompletos: {stats.incomplete} · Ambiguos: {stats.ambiguous}
+                    · Listos: {stats.ready} · Incompletos: {stats.incomplete} · Con dudas: {stats.ambiguous}
                   </span>
                 </p>
                 {source === 'post' ? (
                   <p className="mt-1 text-ink/60">
-                    Publicaciones con varios productos: {stats.many} · Sin productos: {stats.none}
+                    Publicaciones con varios productos: {stats.many} · Sin productos: {stats.none} · Sin confirmar: {stats.unconfirmed}
                     {stats.pending ? ` · Pendientes de detectar: ${stats.pending}` : ''}
                   </p>
                 ) : (
@@ -405,8 +553,9 @@ export default function SourceItemsPanel({ source, status, connected }) {
                   )
                 )}
                 <p className="mt-1 text-xs text-ink/50">
-                  «Incompleto» casi siempre es «sin precio»: el texto no lo trae y se completa al revisar (próxima entrega). Nada se publica
-                  en la tienda todavía.
+                  <strong>Listo</strong> = tiene nombre, categoría, precio y condición (se puede importar). <strong>Incompleto</strong> = le falta
+                  alguno de esos datos (casi siempre el precio). <strong>Con dudas</strong> = el texto se contradice (p. ej. dice «3 modelos» y
+                  lista 2, o un solo precio para varios productos): revísalo con «Revisar». Nada se publica en la tienda todavía.
                 </p>
               </div>
             )}
@@ -528,6 +677,30 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ))}
             </div>
           )}
+          {!isCatalog && (
+            <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filtrar por confirmación" data-testid="fb-confirmed-filter">
+              <span className="text-ink/50">Confirmación:</span>
+              {CONFIRMED_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={confirmed === f.id}
+                  onClick={() => {
+                    setConfirmed(f.id)
+                    setPage(1)
+                  }}
+                  className={`rounded-full px-3 py-1 font-semibold transition ${confirmed === f.id ? 'bg-navy-500 text-white' : 'bg-ink/5 text-ink/60 hover:text-ink'}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              {stats?.unconfirmed > 0 && (
+                <button type="button" onClick={bulkConfirm} disabled={bulkBusy || busy} className="ml-auto inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 font-semibold text-[#2B7A5C] shadow-sm hover:bg-mint-100 disabled:opacity-50" data-testid="fb-bulk-confirm">
+                  <ListChecks size={14} aria-hidden="true" /> Confirmar como están las sin confirmar{detected !== 'any' || query ? ' de este filtro' : ''}
+                </button>
+              )}
+            </div>
+          )}
           {(filter === 'new' || filter === 'changed') && (
             <p className="text-xs text-ink/50">«Nuevas» y «Modificadas» se refieren a la última lectura{since ? ` (${fmt(since)})` : ''}.</p>
           )}
@@ -562,7 +735,19 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ) : (
                 <ul className="space-y-3">
                   {list.rows.map((it) => (
-                    <ItemRow key={it.id} item={it} source={source} since={since} candidates={cands.get(it.id) || []} onOverride={isCatalog ? onOverride : null} />
+                    <ItemRow
+                      key={it.id}
+                      item={it}
+                      source={source}
+                      since={since}
+                      candidates={cands.get(it.id) || []}
+                      onOverride={isCatalog ? onOverride : null}
+                      onStructure={isCatalog ? null : onStructure}
+                      onEdit={onEdit}
+                      onDiscard={onDiscard}
+                      onAdd={onAdd}
+                      duplicates={duplicates}
+                    />
                   ))}
                 </ul>
               )}
@@ -582,6 +767,19 @@ export default function SourceItemsPanel({ source, status, connected }) {
             </>
           )}
         </section>
+      )}
+      {editing && (
+        <CandidateEditor
+          candidate={editing.candidate}
+          item={editing.item}
+          categories={categories}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null)
+            await refreshAll()
+            loadDupes()
+          }}
+        />
       )}
     </div>
   )

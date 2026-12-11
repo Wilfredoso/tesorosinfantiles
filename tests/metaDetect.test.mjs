@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { detectProducts, detectCatalogProduct, classifyLine, parseAge, parseDimensions, parsePrices, inlineList, cleanLine } from '../netlify/lib/meta/detect.mjs'
 
 const REAL = JSON.parse(readFileSync(new URL('./fixtures/meta-posts-reales.json', import.meta.url), 'utf8'))
+const REAL2 = JSON.parse(readFileSync(new URL('./fixtures/meta-posts-reales-2.json', import.meta.url), 'utf8'))
 const photos = (n, desc = []) => Array.from({ length: n }, (_, i) => ({ id: `f${i}`, type: 'photo', ...(desc[i] ? { description: desc[i] } : {}) }))
 const names = (r) => r.candidates.map((c) => c.name)
 
@@ -70,7 +71,11 @@ test('Un producto con precio; varios con precio cada uno; «c/u»; conteo que no
   const each = detectProducts({ message: 'Libros para colorear\n💜 Unicornios\n💙 Dinosaurios\nBs 25 c/u', media: [] })
   assert.deepEqual(each.candidates.map((c) => c.price), [25, 25])
   assert.ok(each.candidates[0].issues.includes('sin_fotos'))
-  const odd = detectProducts({ message: 'Set de 3 cuentos\n📕 Caperucita\n📗 Los tres cerditos\nBs 90', media: [] })
+  // v2: «Set de 3 cuentos» con un precio es UN set (se pide confirmar la estructura)
+  const set = detectProducts({ message: 'Set de 3 cuentos\n📕 Caperucita\n📗 Los tres cerditos\nBs 90', media: [] })
+  assert.deepEqual([set.kind, set.candidates.length, set.candidates[0].price], ['set', 1, 90])
+  assert.ok(set.candidates[0].issues.includes('confirmar_estructura'))
+  const odd = detectProducts({ message: 'Juguetes de 3 modelos\n🚗 Auto\n🚙 Camioneta\nBs 90', media: [] })
   assert.equal(odd.candidates[0].status, 'ambiguous')
   assert.ok(odd.candidates[0].issues.includes('conteo_no_coincide') && odd.candidates[0].issues.includes('precio_compartido'))
 })
@@ -112,4 +117,51 @@ test('Catálogo: 1 producto por ítem; precio de Meta en texto', () => {
   assert.deepEqual(r.candidates[0].age_groups, ['1-2 años', '2-3 años'])
   assert.equal(detectCatalogProduct({ message: 'X', extra: { price: 'BOB 1.250,50' }, media: [] }).candidates[0].price, 1250.5)
   assert.equal(detectCatalogProduct({ message: 'X', extra: { price: null }, media: [] }).candidates[0].status, 'incomplete')
+})
+
+// ---------------------------------------------------------------------------
+// V7-M4 — Detector v2: las 5 publicaciones reales que la v1 contaba como «varios productos»
+// ---------------------------------------------------------------------------
+test('Real v2 — 5 publicaciones de UN producto con una lista de su contenido', () => {
+  const exp = [
+    ['BIBLIOTECA DE 12 LIBROS DE CARTÓN DISNEY JUNIOR - mi primera biblioteca', /^Incluye: P de pirata, La magia del estetoscopio, .*Los amigos de la casa\./],
+    ['Cuentos de Grimm – 10 Cuentos clásicos que despiertan la imaginación', /^Incluye: Blancanieves, Hansel y Gretel, .*La bella durmiente\./],
+    ['Tour en la Granja', /Tour en la Granja/],
+    ['Xilófono de Princesas de Disney', /^Incluye: Jazmín de Aladino, Cenicienta, .*Bella \(la Bella y la Bestia\)\./],
+    ['Mi primera biblioteca de Colores', /^Incluye: Rojo, Naranja, Azul, Amarillo, Verde, Violeta\./],
+  ]
+  REAL2.forEach((m, i) => {
+    const r = detectProducts({ message: m, media: photos(4) })
+    assert.equal(r.candidates.length, 1, `#${i + 1}`)
+    assert.equal(r.candidates[0].name, exp[i][0], `#${i + 1}`)
+    assert.match(r.candidates[0].description, exp[i][1], `#${i + 1}`)
+    assert.deepEqual(r.candidates[0].photo_ids, ['f0', 'f1', 'f2', 'f3'], 'todas las fotos al único producto')
+  })
+  const tour = detectProducts({ message: REAL2[2], media: [] }).candidates[0]
+  assert.deepEqual([tour.width_cm, tour.length_cm, tour.age_groups[0]], [25, 20, '2-3 años'])
+  assert.match(tour.description, /Un volumen en tapa dura/)
+})
+
+test('Real v2 — los 6 ejemplos de M3 siguen igual (3, 2, 4, 3, 4 y 1)', () => {
+  assert.deepEqual(REAL.map((m) => detectProducts({ message: m, media: [] }).candidates.length), [3, 2, 4, 3, 4, 1])
+})
+
+test('Estructura confirmada a mano: gana a la detección automática', () => {
+  const multi = detectProducts({ message: REAL2[0], media: photos(2) }, { structure: 'multi' })
+  assert.equal(multi.candidates.length, 12)
+  assert.equal(multi.confirmed, true)
+  assert.ok(!multi.candidates[0].issues.includes('confirmar_estructura'))
+  const single = detectProducts({ message: REAL[0], media: photos(3) }, { structure: 'single' })
+  assert.deepEqual([single.kind, single.candidates.length], ['set', 1])
+  assert.match(single.candidates[0].description, /^Incluye: Te Amo, Mamá, Te Amo, Papá, Te Amo, tal como eres\./)
+  const none = detectProducts({ message: REAL[0], media: photos(3) }, { structure: 'none' })
+  assert.deepEqual([none.candidates.length, none.unassignedPhotoIds.length], [0, 3])
+  const noList = detectProducts({ message: 'Peluche oso grande Bs 60', media: [] }, { structure: 'multi' })
+  assert.equal(noList.candidates[0].status, 'ambiguous')
+  assert.ok(noList.candidates[0].issues.includes('lista_no_encontrada'))
+})
+
+test('Emojis con tono de piel y espacios antes de signos no quedan en el nombre', () => {
+  assert.equal(cleanLine('🎹Xilófono de Princesas 👸🏻 de Disney📍'), 'Xilófono de Princesas de Disney')
+  assert.equal(cleanLine('- ⁠👸🏻Bella ( la Bella y la Bestia)'), 'Bella (la Bella y la Bestia)')
 })

@@ -5,11 +5,22 @@
 import { decryptSecret, parseTokenKey } from './crypto.mjs'
 import { MetaGraphError } from './graph.mjs'
 import { HttpError } from './auth.mjs'
-import { POST_FIELDS, CATALOG_FIELDS, normalizePost, normalizeCatalogProduct, classifyBatch } from './normalize.mjs'
+import { POST_FIELDS, CATALOG_FIELDS, CATALOG_FIELDS_BASIC, normalizePost, normalizeCatalogProduct, classifyBatch } from './normalize.mjs'
 
 export const BUDGET_MS = 4500
 export const LIMITS = { post: { pageSize: 25, maxPages: 3 }, catalog: { pageSize: 100, maxPages: 3 } }
 const iso = (ms) => new Date(ms).toISOString()
+
+// V7-M4: pide todas las fotos; si Meta rechaza algún campo nuevo («nonexisting field», código 100),
+// reintenta con los campos de M2 para no cortar la lectura.
+async function catalogPage(graph, catalogId, token, opts) {
+  try {
+    return await graph.catalogProducts(catalogId, token, { ...opts, fields: CATALOG_FIELDS })
+  } catch (e) {
+    if (e instanceof MetaGraphError && e.code === 100 && /field/i.test(e.message)) return graph.catalogProducts(catalogId, token, { ...opts, fields: CATALOG_FIELDS_BASIC })
+    throw e
+  }
+}
 
 export function publicRun(r) {
   if (!r) return null
@@ -80,7 +91,7 @@ export async function continueRun({ cfg, repo, graph, runId, clock = Date.now })
       const res =
         run.source === 'post'
           ? await graph.pagePosts(c.page_id, token, { after: state.cursor, limit: pageSize, fields: POST_FIELDS })
-          : await graph.catalogProducts(run.catalog_id, token, { after: state.cursor, limit: pageSize, fields: CATALOG_FIELDS })
+          : await catalogPage(graph, run.catalog_id, token, { after: state.cursor, limit: pageSize })
       const normalized = res.data.map(run.source === 'post' ? normalizePost : normalizeCatalogProduct)
       const existing = await repo.existingItems(c.id, run.source, normalized.map((r) => r.external_id))
       const nowIso = iso(clock())

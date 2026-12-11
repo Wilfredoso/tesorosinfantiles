@@ -66,13 +66,13 @@ export function createRepo(db) {
       if (!ids) return must(await db.from('meta_source_items').update({ detected_hash: null }).eq('connection_id', connectionId).eq('source', source))
       for (const part of chunks(ids)) must(await db.from('meta_source_items').update({ detected_hash: null }).eq('connection_id', connectionId).in('id', part))
     },
-    itemsNeedingDetection: async (connectionId, source, limit) =>
+    itemsNeedingDetection: async (connectionId, source, limit, version = 1) =>
       must(
-        await db.from('meta_source_items').select('id,source,external_id,message,media,extra,content_hash,relevance_override,status')
-          .eq('connection_id', connectionId).eq('source', source).eq('needs_detection', true).order('external_id').limit(limit),
+        await db.from('meta_source_items').select('id,source,external_id,message,media,extra,content_hash,relevance_override,structure_override,status')
+          .eq('connection_id', connectionId).eq('source', source).or(`needs_detection.eq.true,detected_version.lt.${Number(version)}`).order('external_id').limit(limit),
       ),
-    countNeedingDetection: async (connectionId, source) => {
-      const { count, error } = await db.from('meta_source_items').select('id', { count: 'exact', head: true }).eq('connection_id', connectionId).eq('source', source).eq('needs_detection', true)
+    countNeedingDetection: async (connectionId, source, version = 1) => {
+      const { count, error } = await db.from('meta_source_items').select('id', { count: 'exact', head: true }).eq('connection_id', connectionId).eq('source', source).or(`needs_detection.eq.true,detected_version.lt.${Number(version)}`)
       if (error) throw new Error(`Supabase: ${error.code || ''} ${error.message || ''}`.trim())
       return count || 0
     },
@@ -87,9 +87,55 @@ export function createRepo(db) {
     deleteAutoCandidates: async (itemIds) => {
       for (const part of chunks(itemIds)) must(await db.from('meta_candidates').delete().in('source_item_id', part).is('reviewed_at', null).neq('status', 'imported'))
     },
-    insertCandidates: async (rows) => {
-      for (const part of chunks(rows, 200)) must(await db.from('meta_candidates').insert(part))
+    insertCandidates: async (rows, { returning = false } = {}) => {
+      const out = []
+      for (const part of chunks(rows, 200)) {
+        const q = db.from('meta_candidates').insert(part)
+        if (returning) out.push(...must(await q.select()))
+        else must(await q)
+      }
+      return out
     },
+    // V7-M4: revisión
+    getStructures: async (ids, connectionId) => {
+      const map = new Map()
+      for (const part of chunks(ids)) {
+        const rows = must(await db.from('meta_source_items').select('id,structure_override').eq('connection_id', connectionId).eq('source', 'post').in('id', part))
+        rows.forEach((r) => map.set(r.id, { value: r.structure_override }))
+      }
+      return map
+    },
+    setStructure: async (ids, value, email, at) => {
+      for (const part of chunks(ids)) must(await db.from('meta_source_items').update({ structure_override: value, structure_confirmed_by: email, structure_confirmed_at: at }).in('id', part))
+    },
+    findUnconfirmedPosts: async (connectionId, { detected, q }, cap) => {
+      const out = []
+      for (let from = 0; from < cap; from += 1000) {
+        let query = db.from('meta_source_items').select('id,candidate_count').eq('connection_id', connectionId).eq('source', 'post').is('structure_override', null).not('candidate_count', 'is', null)
+        if (detected === '0') query = query.eq('candidate_count', 0)
+        else if (detected === '1') query = query.eq('candidate_count', 1)
+        else if (detected === 'many') query = query.gt('candidate_count', 1)
+        if (q.trim()) query = query.ilike('message', `%${q.trim().replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`)
+        const rows = must(await query.order('id').range(from, Math.min(from + 999, cap - 1)))
+        out.push(...rows)
+        if (rows.length < 1000) break
+      }
+      return out
+    },
+    getCandidate: async (id) => must(await db.from('meta_candidates').select('*').eq('id', id).maybeSingle()),
+    getCandidates: async (ids) => {
+      const out = []
+      for (const part of chunks(ids)) out.push(...must(await db.from('meta_candidates').select('*').in('id', part)))
+      return out
+    },
+    updateCandidate: async (id, patch) => must(await db.from('meta_candidates').update(patch).eq('id', id).select().single()),
+    getSourceItem: async (id) => must(await db.from('meta_source_items').select('id,connection_id,source,media,content_hash').eq('id', id).maybeSingle()),
+    maxOrdinal: async (itemId) => {
+      const rows = must(await db.from('meta_candidates').select('ordinal').eq('source_item_id', itemId).order('ordinal', { ascending: false }).limit(1))
+      return rows?.[0]?.ordinal || 0
+    },
+    categoryIds: async () => must(await db.from('categories').select('id')).map((r) => r.id),
+    categoriesList: async () => must(await db.from('categories').select('id,name')),
     setDetection: async (rows) => must(await db.rpc('meta_set_item_detection', { p_rows: rows })),
     getRules: async () => {
       const rows = must(await db.from('meta_keyword_rules').select('kind,term').order('term'))

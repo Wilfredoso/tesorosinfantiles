@@ -21,7 +21,7 @@ export async function parseFunctionResponse(res) {
   } catch {
     throw new MetaApiError('functions_unavailable', 'Las funciones del servidor no están disponibles en este entorno')
   }
-  if (!res.ok) throw new MetaApiError(body?.error || `http_${res.status}`, body?.message || `Error ${res.status}`, { status: res.status, missing: body?.missing })
+  if (!res.ok) throw new MetaApiError(body?.error || `http_${res.status}`, body?.message || `Error ${res.status}`, { status: res.status, missing: body?.missing, errors: body?.errors })
   return body
 }
 

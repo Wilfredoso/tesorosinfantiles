@@ -39,7 +39,7 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    Si estás desplegando la tienda **desde cero**, puedes ejecutar este script
    igual — simplemente no encontrará nada que migrar de una v1 previa, pero
    deja las columnas listas.
-5. **Versiones posteriores (V3 a V7):** ejecuta en orden las migraciones `005` a `022`
+5. **Versiones posteriores (V3 a V7):** ejecuta en orden las migraciones `005` a `023`
    (todas idempotentes). No vuelvas a ejecutar `010` ni `012` después de la `015`.
    La `019_v7_settings.sql` (V7) agrega el rango configurable de «Stock bajo» y los
    textos del Catálogo PDF a `store_settings`. La `020_v7_meta_connection.sql` (V7 · M1)
@@ -48,7 +48,8 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    `021_v7_meta_sources.sql` (V7 · M2) guarda lo leído de Facebook (`meta_runs`,
    `meta_source_items`); no toca los productos. La `022_v7_meta_candidates.sql` (V7 · M3)
    agrega los productos detectados (`meta_candidates`) y las reglas del catálogo
-   (`meta_keyword_rules`).
+   (`meta_keyword_rules`). La `023_v7_meta_review.sql` (V7 · M4) agrega la confirmación por
+   publicación y los datos de producto de cada ficha revisada (categoría, stock…).
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.
