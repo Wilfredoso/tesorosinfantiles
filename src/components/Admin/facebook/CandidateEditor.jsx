@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { X, Save, Loader2, ChevronLeft, ChevronRight, Star, ImageOff, ExternalLink } from 'lucide-react'
+import { X, Save, Loader2, ChevronLeft, ChevronRight, Star, ExternalLink, Images } from 'lucide-react'
 import { AGE_GROUPS } from '../../../lib/ageGroups.js'
 import { MAX_PRODUCT_IMAGES as MAX_IMAGES, USED_DETAILS, DEFAULT_USED_DETAIL } from '../../../lib/productDetails.js'
 import { metaCandidates } from '../../../lib/metaApi.js'
+import { galleryItemsByIds } from '../../../lib/metaSources.js'
+import SafeImg from './SafeImg.jsx'
+import GalleryPicker from './GalleryPicker.jsx'
 
 // V7-M4 — Revisar un producto propuesto antes de importarlo: los MISMOS datos que el formulario de Productos
 // (Nombre*, Descripción, Categoría*, Precio*, Stock, Dimensiones, Variante, Grupo etario, Condición*, Imágenes máx. 7).
 // Edad → Grupo etario · Medidas → Dimensiones · Categoría sugerida → Categoría. No crea el producto todavía (M5).
 // Ofertas y promociones se configuran después, en Productos, como con cualquier producto.
+// V7-M5: también se pueden elegir fotos de la galería de la página («g:<id>»). Elegir una foto NO la copia:
+// se copia al Storage solo al importar el producto.
 
 const toForm = (c, categories) => {
   const byName = (n) => categories.find((k) => k.name.trim().toLowerCase() === String(n || '').trim().toLowerCase())?.id || ''
@@ -36,7 +41,19 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
   const [showSource, setShowSource] = useState(false)
   const firstRef = useRef(null)
   const photos = useMemo(() => (item?.media || []).filter((m) => m.type === 'photo' && m.id), [item])
-  const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
+  const [gallery, setGallery] = useState(() => new Map()) // «g:<id>» → src
+  const [picking, setPicking] = useState(false)
+  const byId = useMemo(() => new Map([...photos.map((p) => [p.id, p]), ...[...gallery].map(([ref, src]) => [ref, { id: ref, src }])]), [photos, gallery])
+
+  // Fotos de la galería ya elegidas antes: se busca su dirección para mostrarlas
+  useEffect(() => {
+    const refs = form.photo_ids.filter((r) => r.startsWith('g:') && !gallery.has(r))
+    if (!refs.length) return
+    galleryItemsByIds(refs.map((r) => r.slice(2)))
+      .then((rows) => setGallery((m) => new Map([...m, ...rows.map((g) => [`g:${g.id}`, g.media?.[0]?.src])])))
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     firstRef.current?.focus()
@@ -50,7 +67,8 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
     if (errors[k]) setErrors(({ [k]: _, ...rest }) => rest) // el aviso se va al corregir el campo
   }
   const toggleAge = (a) => setForm((f) => ({ ...f, age_groups: f.age_groups.includes(a) ? f.age_groups.filter((x) => x !== a) : [...f.age_groups, a] }))
-  const togglePhoto = (id) =>
+  const togglePhoto = (id, src) => {
+    if (src && id.startsWith('g:')) setGallery((m) => new Map(m).set(id, src))
     setForm((f) => {
       if (f.photo_ids.includes(id)) return { ...f, photo_ids: f.photo_ids.filter((x) => x !== id) }
       if (f.photo_ids.length >= MAX_IMAGES) {
@@ -59,6 +77,7 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
       }
       return { ...f, photo_ids: [...f.photo_ids, id] }
     })
+  }
   const move = (i, d) =>
     setForm((f) => {
       const a = [...f.photo_ids]
@@ -248,7 +267,8 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                       const p = byId.get(id)
                       return (
                         <li key={id} className="relative">
-                          {p?.src ? <img src={p.src} alt={`Imagen ${i + 1}`} referrerPolicy="no-referrer" className="h-20 w-20 rounded-xl bg-ink/5 object-cover" /> : <span className="flex h-20 w-20 items-center justify-center rounded-xl bg-ink/5 text-ink/30"><ImageOff size={18} /></span>}
+                          <SafeImg src={p?.src} alt={`Imagen ${i + 1}`} className="h-20 w-20 rounded-xl" />
+                          {id.startsWith('g:') && <span className="absolute bottom-6 left-1 rounded bg-white/90 px-1 text-[9px] font-semibold">Galería</span>}
                           {i === 0 && (
                             <span className="absolute left-1 top-1 inline-flex items-center gap-0.5 rounded-full bg-sun-400 px-1.5 text-[10px] font-bold text-ink">
                               <Star size={10} aria-hidden="true" /> Principal
@@ -281,7 +301,7 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                       return (
                         <li key={p.id}>
                           <button type="button" onClick={() => togglePhoto(p.id)} aria-pressed={pos >= 0} aria-label={pos >= 0 ? `Quitar foto (es la ${pos + 1}.ª)` : 'Agregar foto'} className={`relative block w-full overflow-hidden rounded-xl border-2 ${pos >= 0 ? 'border-coral-500' : 'border-transparent hover:border-ink/20'}`}>
-                            {p.src ? <img src={p.src} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-square w-full bg-ink/5 object-cover" /> : <span className="block aspect-square w-full bg-ink/5" />}
+                            <SafeImg src={p.src} className="aspect-square w-full" />
                             {pos >= 0 && <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-coral-500 text-[11px] font-bold text-white">{pos + 1}</span>}
                           </button>
                         </li>
@@ -291,6 +311,10 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                 ) : (
                   <p className="text-sm text-ink/50">Esta publicación no tiene fotos.</p>
                 )}
+                <button type="button" onClick={() => setPicking(true)} className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-coral-700 hover:underline" data-testid="ce-gallery">
+                  <Images size={14} aria-hidden="true" /> Elegir de las fotos de la página…
+                </button>
+                <p className="mt-1 text-xs text-ink/40">Elegir una foto no la copia: solo las elegidas se copian a tu Storage, al importar.</p>
               </div>
 
               {item?.message && (
@@ -319,6 +343,7 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
           </div>
         </form>
       </div>
+      {picking && <GalleryPicker chosen={form.photo_ids} max={MAX_IMAGES} onToggle={togglePhoto} onClose={() => setPicking(false)} />}
     </div>
   )
 }

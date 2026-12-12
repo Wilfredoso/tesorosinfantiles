@@ -165,3 +165,21 @@ test('Emojis con tono de piel y espacios antes de signos no quedan en el nombre'
   assert.equal(cleanLine('🎹Xilófono de Princesas 👸🏻 de Disney📍'), 'Xilófono de Princesas de Disney')
   assert.equal(cleanLine('- ⁠👸🏻Bella ( la Bella y la Bestia)'), 'Bella (la Bella y la Bestia)')
 })
+
+// ---------------------------------------------------------------------------
+// V7-M5 — Detector v3: productos que describen su propio contenido (ejemplo real n.º 12)
+// ---------------------------------------------------------------------------
+test('Real v3 — «Colección mi primera biblioteca»: 3 productos (cada uno con 6 mini libros), no 6', () => {
+  const [m] = JSON.parse(readFileSync(new URL('./fixtures/meta-posts-reales-3.json', import.meta.url), 'utf8'))
+  const r = detectProducts({ message: m, media: photos(4) })
+  assert.equal(r.kind, 'multi')
+  assert.deepEqual(names(r), ['Colección Animales', 'Colección Colores', 'Colección Cuentos clásicos'])
+  assert.match(r.candidates[0].description, /^Tiene 6 mini libros\. Incluye: bosque, granja, insectos, mar, salvaje, bebés\./)
+  assert.match(r.candidates[2].description, /Incluye: Caperucita, Los tres cerditos, Pinocho, Blancanieves, Ricitos de Oro, La bella durmiente\./)
+  assert.deepEqual([r.candidates[0].width_cm, r.candidates[0].length_cm], [23, 17], 'medida de la caja')
+  assert.equal(r.candidates[0].age_groups[0], '1-2 años')
+  assert.ok(!r.candidates[0].issues.includes('conteo_no_coincide'), '«6 mini libros» es de cada colección')
+  // los 11 ejemplos anteriores no cambian
+  assert.deepEqual(REAL.map((x) => detectProducts({ message: x, media: [] }).candidates.length), [3, 2, 4, 3, 4, 1])
+  assert.deepEqual(REAL2.map((x) => detectProducts({ message: x, media: [] }).candidates.length), [1, 1, 1, 1, 1])
+})

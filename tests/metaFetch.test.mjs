@@ -221,5 +221,5 @@ test('Sin conexión o sin permiso de publicaciones no se puede empezar', async (
   repo.db.conn.status = 'connected'
   repo.db.conn.missing_scopes = ['pages_read_user_content']
   await assert.rejects(startRun({ cfg: cfg(), repo, user: USER, source: 'post' }), (x) => x.code === 'missing_scope')
-  await assert.rejects(startRun({ cfg: cfg(), repo, user: USER, source: 'photo' }), (x) => x.code === 'bad_source')
+  await assert.rejects(startRun({ cfg: cfg(), repo, user: USER, source: 'raro' }), (x) => x.code === 'bad_source')
 })

@@ -36,7 +36,7 @@ export default function AdminProducts() {
 
   const { products, loading, refetch } = useProducts({ onlyActive: false })
   const { categories } = useCategories({ includeInactive: true })
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(() => params.get('buscar') || '') // V7-M5: «Ver en Productos» abre ya filtrado
   const [editing, setEditing] = useState(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)

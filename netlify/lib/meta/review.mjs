@@ -102,9 +102,13 @@ export async function saveCandidate({ cfg, repo, user, id, fields, now = Date.no
   if (!isUuid(id)) throw new HttpError(400, 'bad_request', 'Producto no válido')
   const cand = await repo.getCandidate(id)
   if (!cand) throw new HttpError(404, 'not_found', 'El producto propuesto ya no existe')
-  if (cand.status === 'imported') throw new HttpError(409, 'imported', 'Ya se importó: edítalo en Productos')
+  if (cand.status === 'imported' && cand.product_id) throw new HttpError(409, 'imported', 'Ya se importó: edítalo en Productos')
   const item = await repo.getSourceItem(cand.source_item_id)
-  const { values, errors } = validateCandidateFields(fields, { mediaIds: (item?.media || []).map((m) => m.id).filter(Boolean), categoryIds: await repo.categoryIds() })
+  // Fotos válidas: las de la propia publicación / producto + las de la galería de la página («g:<id>»)
+  const galleryRefs = (Array.isArray(fields?.photo_ids) ? fields.photo_ids : []).filter((x) => /^g:[0-9a-f-]{36}$/i.test(String(x)))
+  const okGallery = galleryRefs.length ? await repo.galleryRefsExist(galleryRefs.map((x) => x.slice(2))) : new Set()
+  const mediaIds = [...(item?.media || []).map((m) => m.id).filter(Boolean), ...galleryRefs.filter((x) => okGallery.has(x.slice(2)))]
+  const { values, errors } = validateCandidateFields(fields, { mediaIds, categoryIds: await repo.categoryIds() })
   if (Object.keys(errors).length) throw new HttpError(422, 'invalid', 'Revisa los datos marcados', { errors })
   const st = cand.status === 'discarded' ? { status: 'discarded', issues: reviewedStatus(values).issues } : reviewedStatus(values)
   return repo.updateCandidate(id, { ...values, ...st, suggested_photo_ids: [], reviewed_at: iso(now), reviewed_by: user.email, updated_at: iso(now) })
@@ -118,7 +122,7 @@ export async function discardCandidates({ cfg, repo, user, ids, discarded = true
   const rows = await repo.getCandidates(list)
   let changed = 0
   for (const c of rows) {
-    if (c.status === 'imported') continue
+    if (c.status === 'imported' && c.product_id) continue
     const st = discarded ? { status: 'discarded' } : c.reviewed_at && !c.issues?.some((i) => ['confirmar_estructura', 'conteo_no_coincide', 'precio_compartido', 'varios_precios', 'lista_no_encontrada'].includes(i)) ? reviewedStatus(c) : { status: c.price == null || !c.category_id ? 'incomplete' : 'ready' }
     // Se marca como revisado para que «Volver a detectar» no lo vuelva a crear
     await repo.updateCandidate(c.id, { ...st, reviewed_at: c.reviewed_at || iso(now), reviewed_by: c.reviewed_by || user.email, updated_at: iso(now) })

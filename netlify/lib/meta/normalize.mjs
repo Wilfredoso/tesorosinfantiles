@@ -12,6 +12,9 @@ export const POST_FIELDS =
 // automáticamente por Meta pueden tener ahí las fotos adicionales. Si la API rechazara alguno de esos
 // campos, la lectura reintenta con CATALOG_FIELDS_BASIC (los de M2).
 export const CATALOG_FIELDS = 'id,retailer_id,name,description,price,currency,availability,condition,image_url,additional_image_urls,images,image_cdn_urls,additional_image_cdn_urls,url'
+// Solo los campos de imágenes (para «Actualizar fotos» de los relacionados)
+export const CATALOG_IMAGE_FIELDS = 'id,image_url,additional_image_urls,images,image_cdn_urls,additional_image_cdn_urls'
+export const CATALOG_IMAGE_FIELDS_BASIC = 'id,image_url,additional_image_urls'
 export const CATALOG_FIELDS_BASIC = 'id,retailer_id,name,description,price,currency,availability,condition,image_url,additional_image_urls,url'
 
 const MEDIA_TYPES = { photo: 'photo', image: 'photo', album: 'album', video: 'video', video_inline: 'video', video_autoplay: 'video', animated_image_video: 'video' }
@@ -125,3 +128,43 @@ export function classifyBatch(rows, existing, { now, runId }) {
   })
   return { rows: out, counts }
 }
+
+// ---------------------------------------------------------------------------
+// V7-M5 — Galería: fotos subidas de la página
+// ---------------------------------------------------------------------------
+export const PHOTO_FIELDS = 'id,created_time,updated_time,name,link,images'
+
+export function normalizePhoto(p) {
+  const best = [...(p.images || [])].sort((a, b) => (b.width || 0) - (a.width || 0))[0]
+  const message = typeof p.name === 'string' ? p.name : ''
+  return {
+    external_id: String(p.id),
+    permalink: p.link || null,
+    message,
+    created_time: p.created_time || null,
+    updated_time: p.updated_time || p.created_time || null,
+    media: best ? [{ id: String(p.id), type: 'photo', src: best.source, width: best.width || null, height: best.height || null }] : [],
+    extra: {},
+    content_hash: contentHash({ message, mediaIds: [String(p.id)] }),
+  }
+}
+
+// Mezcla las fotos de un producto del catálogo leídas de nuevo; devuelve también de qué campo vino cada una
+export function catalogImagesWithFields(p) {
+  const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && /^https?:\/\//.test(x)) : [])
+  const out = []
+  const seen = new Set()
+  const add = (u, field) => {
+    if (u && !seen.has(urlKey(u))) {
+      seen.add(urlKey(u))
+      out.push({ src: u, field })
+    }
+  }
+  add(p.image_url, 'image_url')
+  strings(p.images).forEach((u) => add(u, 'images'))
+  strings(p.additional_image_urls).forEach((u) => add(u, 'additional_image_urls'))
+  cdnValues(p.image_cdn_urls).forEach((u) => add(u, 'image_cdn_urls'))
+  cdnValues(p.additional_image_cdn_urls).forEach((u) => add(u, 'additional_image_cdn_urls'))
+  return out.slice(0, 20)
+}
+export const catalogMediaId = (productId, src) => `${productId}:${shortHash(urlKey(src))}`

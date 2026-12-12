@@ -6,6 +6,7 @@ export function createAdminClient(cfg) {
 }
 
 // Listas largas de ids se parten para no exceder el largo de URL de PostgREST
+const BUCKET = 'product-images' // el mismo bucket que usa el formulario de Productos
 const chunks = (arr, n = 100) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n))
 const termKey = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
@@ -129,13 +130,76 @@ export function createRepo(db) {
       return out
     },
     updateCandidate: async (id, patch) => must(await db.from('meta_candidates').update(patch).eq('id', id).select().single()),
-    getSourceItem: async (id) => must(await db.from('meta_source_items').select('id,connection_id,source,media,content_hash').eq('id', id).maybeSingle()),
+    getSourceItem: async (id) => must(await db.from('meta_source_items').select('id,connection_id,source,external_id,media,content_hash').eq('id', id).maybeSingle()),
     maxOrdinal: async (itemId) => {
       const rows = must(await db.from('meta_candidates').select('ordinal').eq('source_item_id', itemId).order('ordinal', { ascending: false }).limit(1))
       return rows?.[0]?.ordinal || 0
     },
     categoryIds: async () => must(await db.from('categories').select('id')).map((r) => r.id),
     categoriesList: async () => must(await db.from('categories').select('id,name')),
+    // V7-M5: importación
+    getGalleryItems: async (ids) => {
+      const out = []
+      for (const part of chunks(ids)) out.push(...must(await db.from('meta_source_items').select('id,external_id,media').eq('source', 'photo').in('id', part)))
+      return out
+    },
+    getMediaImage: async (itemId, mediaId) => {
+      const link = must(await db.from('meta_media_images').select('sha256').eq('source_item_id', itemId).eq('media_id', mediaId).maybeSingle())
+      if (!link) return null
+      return must(await db.from('meta_images').select('*').eq('sha256', link.sha256).maybeSingle())
+    },
+    getImage: async (sha) => must(await db.from('meta_images').select('*').eq('sha256', sha).maybeSingle()),
+    uploadImage: async (path, buf, mime) => {
+      const { error } = await db.storage.from(BUCKET).upload(path, buf, { contentType: mime, upsert: false, cacheControl: '31536000' })
+      // Si el archivo ya está (misma foto subida antes o en paralelo), sirve tal cual: el nombre es su SHA-256
+      if (error && !/exist|duplicate|409/i.test(`${error.message} ${error.statusCode || ''}`)) throw new Error(`Storage: ${error.message}`)
+    },
+    publicUrl: (path) => db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl,
+    insertImage: async (row) => {
+      must(await db.from('meta_images').upsert(row, { onConflict: 'sha256', ignoreDuplicates: true }))
+      return must(await db.from('meta_images').select('*').eq('sha256', row.sha256).single())
+    },
+    linkMediaImage: async (itemId, mediaId, sha) => must(await db.from('meta_media_images').upsert({ source_item_id: itemId, media_id: mediaId, sha256: sha }, { onConflict: 'source_item_id,media_id' })),
+    importCandidate: async (candidateId, images, email) => {
+      const { data, error } = await db.rpc('meta_import_candidate', { p_candidate_id: candidateId, p_images: images, p_user: email })
+      if (error) throw new Error(error.message || 'import')
+      return data
+    },
+    relevantCatalogItems: async (connectionId, after, limit) => {
+      let q = db.from('meta_source_items').select('id,external_id,media,extra').eq('connection_id', connectionId).eq('source', 'catalog').eq('relevance', 'relevant')
+      if (after) q = q.gt('id', after)
+      return must(await q.order('id').limit(limit))
+    },
+    updateItemPhotos: async (id, patch, changed) => must(await db.from('meta_source_items').update({ ...patch, ...(changed ? { detected_hash: null } : {}) }).eq('id', id)),
+    setSelected: async (ids, selected, at) => {
+      let n = 0
+      for (const part of chunks(ids)) {
+        let q = db.from('meta_candidates').update({ selected, selected_at: at }).in('id', part)
+        if (selected) q = q.eq('status', 'ready') // solo las listas se pueden seleccionar
+        n += must(await q.select('id')).length
+      }
+      return n
+    },
+    findReadyCandidateIds: async ({ source, reviewed, q }, cap) => {
+      const out = []
+      for (let from = 0; from < cap; from += 1000) {
+        let query = db.from('meta_candidates').select('id').eq('status', 'ready')
+        if (source !== 'all') query = query.eq('source', source)
+        if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
+        else if (reviewed === 'no') query = query.is('reviewed_at', null)
+        if (q.trim()) query = query.ilike('name', `%${q.trim().replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`)
+        const rows = must(await query.order('id').range(from, Math.min(from + 999, cap - 1)))
+        out.push(...rows.map((r) => r.id))
+        if (rows.length < 1000) break
+      }
+      return out
+    },
+    setMarketplaceUrl: async (itemId, url) => must(await db.from('meta_source_items').update({ marketplace_url: url }).eq('id', itemId)),
+    galleryRefsExist: async (ids) => {
+      const set = new Set()
+      for (const part of chunks(ids)) must(await db.from('meta_source_items').select('id').eq('source', 'photo').in('id', part)).forEach((r) => set.add(r.id))
+      return set
+    },
     setDetection: async (rows) => must(await db.rpc('meta_set_item_detection', { p_rows: rows })),
     getRules: async () => {
       const rows = must(await db.from('meta_keyword_rules').select('kind,term').order('term'))

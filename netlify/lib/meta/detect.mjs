@@ -11,7 +11,9 @@ import { createHash } from 'node:crypto'
 
 // v2 (M4): distingue «lista de productos» de «lista del contenido de UN producto» (estuche, biblioteca, libro
 // con N cuentos…), las líneas en blanco separan listas y se respeta la estructura confirmada a mano.
-export const DETECTOR_VERSION = 2
+// v3 (M5): «🩷 Colección Animales: tiene 6 mini libros (bosque, granja…)» es UN producto con su contenido;
+// productos con la misma viñeta separados por líneas en blanco siguen siendo la misma lista.
+export const DETECTOR_VERSION = 3
 export const AGE_GROUPS = ['0-12 meses', '1-2 años', '2-3 años', '3-4 años', '4-5 años', '5-6 años']
 const AGE_RANGES = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]
 const MAX_NAME = 120
@@ -148,11 +150,29 @@ export function classifyLine(raw) {
   if (RE.delivery.test(text) || (RE.deliveryAnywhere.test(text) && words(text) <= 8)) return { type: 'delivery', raw, text }
   if (RE.attribute.test(text)) return { type: 'attribute', raw, text }
   const marker = hasLeadingMarker(raw)
+  // «🩷 Colección Animales: tiene 6 mini libros (bosque, granja, …)» → producto con descripción propia
+  const described = marker && /^([^:()]{3,60}?)\s*:\s*((?:tiene|incluye|trae|contiene|con)\b.*)$/i.exec(text)
+  if (described && !RE.attribute.test(described[1])) return { type: 'item', raw, text, name: described[1].trim(), detail: described[2].trim(), marker: markerOf(raw) }
   const sentence = text.length > 75 || (/[.!?]$/.test(text) && words(text) > 7)
   if (sentence) return { type: 'sentence', raw, text }
   if (RE.header.test(text) && words(text) <= 8) return { type: 'header', raw, text }
   if (RE.price.test(text) && !/\p{L}{3,}/u.test(text.replace(/precio|bs|bolivianos/gi, ''))) return { type: 'price', raw, text }
-  return { type: marker ? 'item' : 'title', raw, text }
+  return marker ? { type: 'item', raw, text, marker: markerOf(raw) } : { type: 'title', raw, text }
+}
+
+// Viñeta de una línea (emojis o signos antes de la primera letra), para unir listas cortadas por líneas en blanco
+export const markerOf = (raw) => (/^\s*([^\p{L}\p{N}¿¡"«(]*)/u.exec(String(raw ?? ''))?.[1] || '').replace(/[\s\uFE0F\u200D\u2060]/g, '')
+
+// «tiene 6 mini libros (bosque, granja y bebés)» → «Incluye: bosque, granja, bebés.»
+function detailText(detail) {
+  const inParens = /\(([^)]{3,})\)/.exec(detail || '')
+  if (inParens) {
+    const parts = inParens[1].split(/\s*,\s*|\s+y\s+/).map((x) => x.trim()).filter(Boolean)
+    const head = cleanLine(detail.slice(0, inParens.index)).replace(/[:.]$/, '')
+    return [head && `${head[0].toUpperCase()}${head.slice(1)}.`, `Incluye: ${parts.join(', ')}.`].filter(Boolean).join(' ')
+  }
+  const d = cleanLine(detail || '')
+  return d ? `${d[0].toUpperCase()}${d.slice(1)}` : null
 }
 
 // «Pequeñas Aventuras: La granja, Unicornios, Números y Letras. (4 libros)» → prefijo + ítems
@@ -201,16 +221,27 @@ export function detectProducts(item, opts = {}) {
 
   // Bloques de ítems consecutivos (≥ 2); se prefiere el que sigue a un encabezado
   // (las líneas en blanco cortan la lista; el encabezado puede estar justo antes)
+  // (las líneas en blanco cortan la lista, salvo que el siguiente ítem tenga la misma viñeta que el anterior)
   const blocks = []
   let cur = null
   let prev = null
+  let gap = false
   for (const l of lines) {
     if (l.type === 'item') {
+      const last = cur?.lines[cur.lines.length - 1]
+      if (cur && gap && !(last?.marker && last.marker === l.marker && (last.detail != null) === (l.detail != null))) {
+        blocks.push(cur)
+        cur = null
+      }
       if (!cur) cur = { lines: [], afterHeader: prev?.type === 'header' }
       cur.lines.push(l)
+      gap = false
+    } else if (l.type === 'blank') {
+      if (cur) gap = true
     } else if (cur) {
       blocks.push(cur)
       cur = null
+      gap = false
     }
     if (l.type !== 'blank') prev = l
   }
@@ -247,6 +278,8 @@ export function detectProducts(item, opts = {}) {
   if (structure === 'none') return { kind: 'none', reason: 'Confirmado a mano: sin productos', candidates: [], unassignedPhotoIds: photoIds, confirmed: true }
   const list = listBlocks[0] || null
   const ev = structureEvidence(allText)
+  // Cada ítem trae su propio contenido («Colección Animales: tiene 6 mini libros (…)») → son productos distintos
+  if (list && list.lines.filter((l) => l.detail).length >= 2) ev.multi += 3
   const linePrices = list ? list.lines.filter((l) => parsePrices(l.text).length).length : 0
   const contents = !isSet && !!(list || inline) && ev.single > ev.multi + (linePrices >= 2 ? 1 : 0)
   const asSingle = structure === 'single' || (structure !== 'multi' && (isSet || contents))
@@ -277,7 +310,7 @@ export function detectProducts(item, opts = {}) {
     if (!structure && ev.single > 0 && ev.single >= ev.multi) issuesFromStructure.push('confirmar_estructura')
     names = listBlocks[0].lines.map((l) => {
       const p = parsePrices(l.text)
-      return { name: trimName(stripPrice(l.text)), segment: l.raw, confident: true, price: p[0] ?? null }
+      return { name: trimName(stripPrice(l.name || l.text)), segment: l.raw, confident: true, price: p[0] ?? null, detail: l.detail ? detailText(l.detail) : null }
     })
   } else {
     kind = 'multi'
@@ -292,7 +325,8 @@ export function detectProducts(item, opts = {}) {
       if (n.price == null && globalPrices.length === 1 && RE.each.test(allText)) n.price = globalPrices[0]
     }
     if (names.some((n) => n.price == null) && globalPrices.length === 1 && !RE.each.test(allText)) issuesCommon.push('precio_compartido')
-    if (expected && expected !== names.length) issuesCommon.push('conteo_no_coincide')
+    const ownContents = names.filter((n) => n.detail).length >= 2 // «tiene 6 mini libros» es de cada producto, no la cantidad de productos
+    if (expected && expected !== names.length && !ownContents) issuesCommon.push('conteo_no_coincide')
     if (expected && expected === names.length && /colecci[oó]n|pack|set|combo/i.test(allText)) issuesCommon.push('puede_ser_coleccion')
   } else if (names[0]) {
     names[0].price = prices.length ? prices[0] : null
@@ -340,7 +374,7 @@ export function detectProducts(item, opts = {}) {
       fingerprint: fingerprintOf(n.name, dupe),
       kind,
       name: n.name || null,
-      description: shared.description,
+      description: n.detail ? [n.detail, shared.description].filter(Boolean).join('\n').slice(0, 2000) : shared.description,
       price: n.price,
       age_groups: shared.age_groups,
       width_cm: shared.dimensions?.width ?? null,

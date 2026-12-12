@@ -80,11 +80,11 @@ test('Versión del detector: el panel y el servidor coinciden', () => {
   assert.equal(PANEL_VERSION, SERVER_VERSION)
 })
 
-test('Enlaces del catálogo: ficha del producto, Marketplace si aplica, y nunca la portada de la página', () => {
-  const l1 = catalogLinks({ external_id: '9876', permalink: 'https://www.facebook.com/tesorosinfantilesabby', extra: { retailer_id: '1234567890123' } })
-  assert.deepEqual(l1.map((l) => l.href), ['https://www.facebook.com/commerce/products/9876/', 'https://www.facebook.com/marketplace/item/1234567890123/'])
-  const l2 = catalogLinks({ external_id: '1', permalink: 'https://tienda.com/p/1', extra: { retailer_id: 'R1' } })
-  assert.deepEqual(l2.map((l) => l.label), ['Ver producto en Facebook', 'Enlace del catálogo'])
+test('Enlaces del catálogo (M5): ningún enlace que lleve al perfil; Marketplace solo si se agregó a mano', () => {
+  assert.deepEqual(catalogLinks({ external_id: '9876', permalink: 'https://facebook.com/', extra: { retailer_id: '1234567890123' } }), [])
+  assert.deepEqual(catalogLinks({ external_id: '9876', permalink: 'https://www.facebook.com/gardenia.flores', extra: {} }), [])
+  const l = catalogLinks({ external_id: '1', permalink: 'https://tienda.com/p/1', marketplace_url: 'https://www.facebook.com/marketplace/item/555555/', extra: {} })
+  assert.deepEqual(l.map((x) => x.label), ['Ver en Marketplace', 'Enlace del catálogo'])
 })
 
 test('Posibles duplicados: mismo nombre (sin tildes ni emojis) en otra publicación o en la tienda', () => {
@@ -112,4 +112,33 @@ test('Lista de revisión: filtra por estado, origen, revisados y nombre, y trae 
   assert.ok(calls.some((c) => c[0] === 'eq' && c[1] === 'source' && c[2] === 'catalog'))
   assert.ok(calls.some((c) => c[0] === 'is' && c[1] === 'reviewed_at'))
   assert.deepEqual(calls.find((c) => c[0] === 'range'), ['range', 20, 39])
+})
+
+// ---------------------------------------------------------------------------
+// V7-M5
+// ---------------------------------------------------------------------------
+import { runImportLoop, runCatalogPhotosLoop, formatMB } from '../src/lib/metaSources.js'
+
+test('Bucle de importación: reenvía las que faltan, informa el avance y se puede detener', async () => {
+  const ids = Array.from({ length: 5 }, (_, i) => `id${i}`)
+  const sent = []
+  const call = async ({ ids: batch }) => { sent.push(batch.length); const [a, b, ...rest] = batch; return { results: [a, b].filter(Boolean).map((id) => ({ id, ok: id !== 'id3' })), remaining: rest } }
+  const progress = []
+  const r = await runImportLoop({ ids, call, onProgress: (p) => progress.push(`${p.done}/${p.total}`) })
+  assert.deepEqual(sent, [5, 3, 1])
+  assert.deepEqual(progress, ['2/5', '4/5', '5/5'])
+  assert.deepEqual([r.results.filter((x) => x.ok).length, r.results.filter((x) => !x.ok).length, r.pending.length], [4, 1, 0])
+  let n = 0
+  const stopped = await runImportLoop({ ids, call, shouldStop: () => n++ > 0 })
+  assert.deepEqual([stopped.results.length, stopped.pending.length], [2, 3])
+})
+
+test('Bucle «Actualizar fotos»: suma los lotes hasta terminar', async () => {
+  const pages = [{ processed: 10, photos: 25, broken: 2, external: 0, onlyOne: 4, fields: { image_url: 10, images: 15 }, next: 'a', done: false }, { processed: 3, photos: 5, broken: 0, external: 1, onlyOne: 1, fields: { image_url: 3, additional_image_urls: 2 }, next: 'b', done: true }]
+  const afters = []
+  const t = await runCatalogPhotosLoop({ call: async ({ after }) => { afters.push(after); return pages.shift() } })
+  assert.deepEqual(afters, [null, 'a'])
+  assert.deepEqual([t.processed, t.photos, t.broken, t.onlyOne], [13, 30, 2, 5])
+  assert.deepEqual(t.fields, { image_url: 13, images: 15, additional_image_urls: 2 })
+  assert.equal(formatMB(1572864), '1,5 MB')
 })

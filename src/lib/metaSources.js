@@ -3,7 +3,7 @@ import { supabase } from './supabase.js'
 
 export const ITEMS_PAGE_SIZE = 20
 // = DETECTOR_VERSION de netlify/lib/meta/detect.mjs (lo detectado con una versión anterior cuenta como pendiente)
-export const DETECTOR_VERSION = 2
+export const DETECTOR_VERSION = 3
 export const SOURCE_TEXT = {
   post: { title: 'Publicaciones', one: 'publicación', many: 'publicaciones', action: 'Buscar publicaciones' },
   catalog: { title: 'Catálogo', one: 'producto del catálogo', many: 'productos del catálogo', action: 'Leer catálogo' },
@@ -46,10 +46,10 @@ export async function latestRun(source, client = supabase) {
 // «%», «_» y «\» se buscan literalmente
 export const likePattern = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 
-export async function listSourceItems({ source, filter = 'all', q = '', page = 1, since = null, relevance = null, detected = 'any', confirmed = 'all', pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
+export async function listSourceItems({ source, filter = 'all', q = '', page = 1, since = null, relevance = null, detected = 'any', confirmed = 'all', marketplace = 'all', pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
   let query = client
     .from('meta_source_items')
-    .select('id,external_id,permalink,message,created_time,media,extra,status,first_seen,last_changed,candidate_count,relevance,relevance_reason,relevance_override,structure_override,structure_confirmed_by,structure_confirmed_at', { count: 'exact' })
+    .select('id,external_id,permalink,message,created_time,media,extra,status,first_seen,last_changed,candidate_count,relevance,relevance_reason,relevance_override,structure_override,structure_confirmed_by,structure_confirmed_at,marketplace_url', { count: 'exact' })
     .eq('source', source)
   // V7-M3: catálogo por relevancia; publicaciones por cantidad de productos detectados
   if (relevance && relevance !== 'all') query = query.eq('relevance', relevance)
@@ -59,6 +59,9 @@ export async function listSourceItems({ source, filter = 'all', q = '', page = 1
   // V7-M4: estructura confirmada a mano
   if (confirmed === 'pending') query = query.is('structure_override', null)
   else if (confirmed === 'confirmed') query = query.not('structure_override', 'is', null)
+  // V7-M5: enlace de Marketplace agregado a mano (catálogo)
+  if (marketplace === 'yes') query = query.not('marketplace_url', 'is', null)
+  else if (marketplace === 'no') query = query.is('marketplace_url', null)
   if (filter === 'missing') query = query.eq('status', 'missing')
   else if (filter !== 'all') query = query.eq('status', 'active')
   if (filter === 'new' && since) query = query.gte('first_seen', since)
@@ -205,6 +208,7 @@ export const REVIEW_FILTERS = [
   { id: 'incomplete', label: 'Por completar' },
   { id: 'ambiguous', label: 'Con dudas' },
   { id: 'discarded', label: 'Descartados' },
+  { id: 'imported', label: 'Importados' }, // V7-M5
 ]
 
 export async function loadCategories(client = supabase) {
@@ -216,7 +220,7 @@ export async function loadCategories(client = supabase) {
 export async function listCandidates({ status = 'incomplete', source = 'all', reviewed = 'all', q = '', page = 1, pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
   let query = client
     .from('meta_candidates')
-    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at', { count: 'exact' })
+    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error', { count: 'exact' })
     .eq('status', status)
   if (source !== 'all') query = query.eq('source', source)
   if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
@@ -239,8 +243,11 @@ export async function listCandidates({ status = 'incomplete', source = 'all', re
 
 export async function reviewCounts(client = supabase) {
   const q = (st) => client.from('meta_candidates').select('id', { count: 'exact', head: true }).eq('status', st)
-  const [ready, incomplete, ambiguous, discarded] = await Promise.all(['ready', 'incomplete', 'ambiguous', 'discarded'].map((st) => headCount(q(st))))
-  return { ready, incomplete, ambiguous, discarded }
+  const [ready, incomplete, ambiguous, discarded, imported, selected] = await Promise.all([
+    ...['ready', 'incomplete', 'ambiguous', 'discarded', 'imported'].map((st) => headCount(q(st))),
+    headCount(client.from('meta_candidates').select('id', { count: 'exact', head: true }).eq('selected', true).eq('status', 'ready')),
+  ])
+  return { ready, incomplete, ambiguous, discarded, imported, selected }
 }
 
 // Nombre normalizado para comparar: sin tildes, mayúsculas, emojis ni signos
@@ -276,14 +283,103 @@ export function duplicateInfo(index, cand) {
   return { otherCandidates: others.length, inStore: e.products.length > 0 }
 }
 
-// Enlaces de un producto del catálogo en Facebook (V7-M4, punto F). Meta no documenta un enlace oficial a la ficha:
-// se ofrecen los dos posibles y la propietaria confirma cuál abre la publicación.
+// Enlaces de un producto del catálogo (V7-M5, puntos 5 y 6). Probado por la propietaria: ni la ficha de
+// «commerce/products» ni el enlace que trae el catálogo llevan a la publicación (abren el perfil). Meta no entrega
+// por la API el enlace de Marketplace ni indica si un producto está publicado ahí: se agrega a mano.
 export function catalogLinks(item) {
-  const links = [{ href: `https://www.facebook.com/commerce/products/${encodeURIComponent(item.external_id)}/`, label: 'Ver producto en Facebook' }]
-  const rid = String(item?.extra?.retailer_id || '')
-  if (/^\d{8,}$/.test(rid)) links.push({ href: `https://www.facebook.com/marketplace/item/${rid}/`, label: 'Ver en Marketplace' })
+  const links = []
+  if (item?.marketplace_url) links.push({ href: item.marketplace_url, label: 'Ver en Marketplace' })
   const url = item?.permalink || ''
-  // El enlace del catálogo se muestra solo si no es la portada de la página (ese era el problema del punto F)
-  if (/^https?:\/\//.test(url) && !/^https?:\/\/(www\.|m\.)?facebook\.com\/[^/?#]+\/?(\?.*)?$/i.test(url)) links.push({ href: url, label: 'Enlace del catálogo' })
+  // El enlace del catálogo solo si NO es de Facebook (a Facebook siempre lleva al perfil, no a la publicación)
+  if (/^https?:\/\//.test(url) && !/^https?:\/\/([a-z0-9-]+\.)?facebook\.com(\/|$)/i.test(url)) links.push({ href: url, label: 'Enlace del catálogo' })
   return links
+}
+
+// ---------------------------------------------------------------------------
+// V7-M5 — Importación, galería de la página y espacio usado
+// ---------------------------------------------------------------------------
+export const MARKETPLACE_FILTERS = [
+  { id: 'all', label: 'Todos' },
+  { id: 'yes', label: 'Con enlace de Marketplace' },
+  { id: 'no', label: 'Sin enlace' },
+]
+export const GALLERY_PAGE_SIZE = 30
+
+export async function selectedReadyIds(client = supabase) {
+  const out = []
+  for (let from = 0; from < 5000; from += 1000) {
+    const { data, error } = await client.from('meta_candidates').select('id').eq('selected', true).eq('status', 'ready').order('id').range(from, from + 999)
+    if (error) throw error
+    out.push(...(data || []).map((r) => r.id))
+    if (!data || data.length < 1000) break
+  }
+  return out
+}
+
+// Espacio usado en el Storage por las imágenes importadas desde Facebook (una vez por foto)
+export async function storageUsage(client = supabase) {
+  let bytes = 0
+  let count = 0
+  for (let from = 0; from < 100000; from += 1000) {
+    const { data, error } = await client.from('meta_images').select('bytes').order('sha256').range(from, from + 999)
+    if (error) throw error
+    ;(data || []).forEach((r) => {
+      bytes += r.bytes || 0
+      count++
+    })
+    if (!data || data.length < 1000) break
+  }
+  return { bytes, count }
+}
+export const formatMB = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`
+
+export async function listGallery({ page = 1, pageSize = GALLERY_PAGE_SIZE } = {}, client = supabase) {
+  const from = (Math.max(1, page) - 1) * pageSize
+  const { data, error, count } = await client
+    .from('meta_source_items')
+    .select('id,external_id,message,created_time,media', { count: 'exact' })
+    .eq('source', 'photo')
+    .eq('status', 'active')
+    .order('created_time', { ascending: false, nullsFirst: false })
+    .order('id')
+    .range(from, from + pageSize - 1)
+  if (error) throw error
+  return { rows: data || [], count: count ?? 0, pages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) }
+}
+
+export async function galleryItemsByIds(ids, client = supabase) {
+  if (!ids.length) return []
+  const { data, error } = await client.from('meta_source_items').select('id,external_id,media').eq('source', 'photo').in('id', ids)
+  if (error) throw error
+  return data || []
+}
+
+// Repite «import» con las que faltan hasta terminar. onProgress({ done, total, ok, failed })
+export async function runImportLoop({ ids, call, onProgress, shouldStop }) {
+  const all = []
+  let pending = [...ids]
+  while (pending.length) {
+    if (shouldStop?.()) break
+    const r = await call({ action: 'import', ids: pending.slice(0, 50) })
+    all.push(...r.results)
+    pending = [...r.remaining, ...pending.slice(50)]
+    onProgress?.({ done: all.length, total: ids.length, ok: all.filter((x) => x.ok).length, failed: all.filter((x) => !x.ok).length })
+    if (!r.results.length) break
+  }
+  return { results: all, pending }
+}
+
+// «Actualizar fotos de los relacionados»: lotes de 10 hasta terminar
+export async function runCatalogPhotosLoop({ call, onProgress, maxRounds = 500 }) {
+  const total = { processed: 0, photos: 0, broken: 0, external: 0, onlyOne: 0, fields: {} }
+  let after = null
+  for (let i = 0; i < maxRounds; i++) {
+    const r = await call({ action: 'catalog-photos', after })
+    for (const k of ['processed', 'photos', 'broken', 'external', 'onlyOne']) total[k] += r[k] || 0
+    for (const [f, n] of Object.entries(r.fields || {})) total.fields[f] = (total.fields[f] || 0) + n
+    onProgress?.(total)
+    if (r.done || !r.next) break
+    after = r.next
+  }
+  return total
 }

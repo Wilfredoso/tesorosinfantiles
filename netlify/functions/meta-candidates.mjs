@@ -11,12 +11,17 @@
 //   { action: 'candidate-save', id, fields }                     → guardar la ficha revisada (reglas del formulario de Productos)
 //   { action: 'candidate-discard', ids, discarded }              → descartar / restaurar
 //   { action: 'candidate-create', sourceItemId }                 → agregar un producto a mano a una publicación
+// V7-M5 (importación):
+//   { action: 'select', ids, selected }                          → marcar / desmarcar para importar (solo listas)
+//   { action: 'select-query', source, reviewed, q, selected }    → todas las listas de un filtro
+//   { action: 'marketplace', itemId, url }                       → enlace de Marketplace agregado a mano (o null)
 // No crea ni modifica productos de la tienda.
 import { loadConfig } from '../lib/meta/config.mjs'
 import { requireAdmin, HttpError } from '../lib/meta/auth.mjs'
 import { createAdminClient, createRepo } from '../lib/meta/store.mjs'
 import { detectBatch, previewRules, saveRules, setOverrides, overrideByQuery } from '../lib/meta/candidates.mjs'
 import { setStructures, confirmStructuresByQuery, saveCandidate, discardCandidates, createCandidate } from '../lib/meta/review.mjs'
+import { setSelection, selectByQuery, setMarketplaceUrl } from '../lib/meta/importer.mjs'
 import { json, errorResponse } from '../lib/meta/http.mjs'
 
 export default async (req) => {
@@ -48,6 +53,12 @@ export default async (req) => {
         return json(200, await discardCandidates({ cfg, repo, user, ids: b.ids, discarded: b.discarded !== false }))
       case 'candidate-create':
         return json(200, { candidate: await createCandidate({ cfg, repo, user, sourceItemId: b.sourceItemId }) })
+      case 'select':
+        return json(200, await setSelection({ cfg, repo, ids: b.ids, selected: b.selected !== false }))
+      case 'select-query':
+        return json(200, await selectByQuery({ cfg, repo, source: b.source, reviewed: b.reviewed, q: b.q, selected: b.selected !== false }))
+      case 'marketplace':
+        return json(200, await setMarketplaceUrl({ cfg, repo, itemId: b.itemId, url: b.url }))
       default:
         throw new HttpError(400, 'bad_request', 'Acción no válida')
     }

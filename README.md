@@ -49,7 +49,11 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    `meta_source_items`); no toca los productos. La `022_v7_meta_candidates.sql` (V7 · M3)
    agrega los productos detectados (`meta_candidates`) y las reglas del catálogo
    (`meta_keyword_rules`). La `023_v7_meta_review.sql` (V7 · M4) agrega la confirmación por
-   publicación y los datos de producto de cada ficha revisada (categoría, stock…).
+   publicación y los datos de producto de cada ficha revisada (categoría, stock…). La
+   `024_v7_meta_import.sql` (V7 · M5) agrega la importación como borrador (RPC
+   `meta_import_candidate`, `meta_images`, `meta_product_links`), la galería de fotos de la
+   página y el enlace manual de Marketplace. Solo se copian al Storage las imágenes elegidas
+   de los productos importados (carpeta `products/meta/`).
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.
@@ -119,6 +123,8 @@ La tienda estará disponible en `http://localhost:5173` y el panel admin en
    `.env.example` y los pasos en `ENTREGA_V7-M1.md`. Los valores secretos se cargan solo
    en Netlify, marcados como secretos; nunca con prefijo `VITE_` ni en el repositorio.
    Las funciones están en `netlify/functions/` y su código común en `netlify/lib/meta/`.
+   `meta-import` (M5) crea los borradores y actualiza las fotos del catálogo; usa las mismas
+   variables que las demás funciones de Facebook (no hay variables nuevas).
    En local, `npm run dev` no ejecuta funciones: para probarlas usa `netlify dev`.
 
 ### Opción B: Netlify CLI

@@ -1,6 +1,7 @@
 import React from 'react'
-import { PackageSearch, ImageOff, Pencil, Ban, RotateCcw, Plus, CheckCircle2, Copy } from 'lucide-react'
+import { PackageSearch, Pencil, Ban, RotateCcw, Plus, CheckCircle2, Copy } from 'lucide-react'
 import { CANDIDATE_STATUS, ISSUE_LABELS } from '../../../lib/metaSources.js'
+import SafeImg from './SafeImg.jsx'
 
 // V7-M3 — Productos detectados en una publicación (o producto del catálogo).
 // V7-M4 — «Revisar» abre la ficha (CandidateEditor); «Descartar» / «Restaurar»; «Agregar producto» a mano.
@@ -17,13 +18,7 @@ function PhotoStrip({ ids, media, label }) {
           const m = byId.get(id)
           return (
             <li key={id}>
-              {m?.src ? (
-                <img src={m.src} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-12 w-12 rounded-lg bg-ink/5 object-cover" />
-              ) : (
-                <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-ink/5 text-ink/30">
-                  <ImageOff size={14} aria-hidden="true" />
-                </span>
-              )}
+              <SafeImg src={m?.src || (id.startsWith('g:') ? null : undefined)} className="h-12 w-12 rounded-lg" label={false} />
             </li>
           )
         })}

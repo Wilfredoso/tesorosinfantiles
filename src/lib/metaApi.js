@@ -50,6 +50,8 @@ export const disconnectMeta = () => callMetaFunction('meta-connection', { method
 export const metaFetch = (body) => callMetaFunction('meta-fetch', { method: 'POST', body })
 // V7-M3: detección de productos, reglas del catálogo y decisiones manuales
 export const metaCandidates = (body) => callMetaFunction('meta-candidates', { method: 'POST', body })
+// V7-M5: importar como borradores y actualizar fotos del catálogo
+export const metaImport = (body) => callMetaFunction('meta-import', { method: 'POST', body })
 
 // Resultado que trae ?meta=<código> al volver de Meta
 const RESULTS = {

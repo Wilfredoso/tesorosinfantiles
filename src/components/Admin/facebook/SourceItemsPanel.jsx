@@ -2,16 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2, PackageSearch, Ban, Check, Wand2, CheckCircle2, ListChecks } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
-import { metaFetch, metaCandidates } from '../../../lib/metaApi.js'
+import { metaFetch, metaCandidates, metaImport } from '../../../lib/metaApi.js'
 import {
   latestRun, listSourceItems, runFetchLoop, ITEM_FILTERS, SOURCE_TEXT,
   candidatesFor, detectionStats, relevanceStats, runDetectLoop, RELEVANCE_FILTERS, DETECTED_FILTERS,
   STRUCTURE_OPTIONS, CONFIRMED_FILTERS, loadCategories, catalogLinks, loadDuplicateIndex, duplicateInfo,
+  MARKETPLACE_FILTERS, runCatalogPhotosLoop,
 } from '../../../lib/metaSources.js'
 import { CALL_ERRORS, fmt } from './ConnectionPanel.jsx'
 import CandidateList from './CandidateList.jsx'
 import CatalogRulesCard from './CatalogRulesCard.jsx'
 import CandidateEditor from './CandidateEditor.jsx'
+import SafeImg from './SafeImg.jsx'
 
 // V7-M2 — Pestañas «Publicaciones» y «Catálogo»: leer de Facebook por lotes (se puede detener y continuar)
 // y revisar lo leído con filtros y paginación. No crea ni modifica productos de la tienda.
@@ -65,15 +67,70 @@ function RunSummary({ run, text }) {
 }
 
 function Thumb({ media }) {
-  const [broken, setBroken] = useState(false)
   const first = media?.find((m) => m.src)
-  if (!first || broken)
+  return <SafeImg src={first?.src} className="h-20 w-20 shrink-0 rounded-2xl" label={false} />
+}
+
+// V7-M5 — Enlace de Marketplace agregado a mano (Meta no lo entrega por la API)
+function MarketplaceLink({ item, onSaved }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(item.marketplace_url || '')
+  const [busy, setBusy] = useState(false)
+  const save = async (url) => {
+    setBusy(true)
+    try {
+      await metaCandidates({ action: 'marketplace', itemId: item.id, url })
+      toast.success(url ? 'Enlace de Marketplace guardado' : 'Enlace quitado')
+      setEditing(false)
+      await onSaved?.()
+    } catch (e) {
+      toast.error(e.message || 'No se pudo guardar')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (editing)
     return (
-      <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-ink/5 text-ink/30" aria-hidden="true">
-        <ImageOff size={22} />
-      </div>
+      <form
+        className="mt-2 flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save(value.trim() || null)
+        }}
+      >
+        <label className="min-w-[16rem] flex-1">
+          <span className="sr-only">Enlace de la publicación en Marketplace</span>
+          <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://www.facebook.com/marketplace/item/…" className="input-field py-1.5 text-sm" data-testid="fb-mk-input" />
+        </label>
+        <button type="submit" disabled={busy} className="btn-primary px-3 py-1.5 text-sm" data-testid="fb-mk-save">
+          Guardar
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="btn-secondary px-3 py-1.5 text-sm">
+          Cancelar
+        </button>
+      </form>
     )
-  return <img src={first.src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="h-20 w-20 shrink-0 rounded-2xl bg-ink/5 object-cover" />
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+      {item.marketplace_url ? (
+        <>
+          <span className="rounded-full bg-navy-500 px-2 py-0.5 font-semibold text-white" data-testid="fb-mk-badge">
+            En Marketplace
+          </span>
+          <button type="button" onClick={() => setEditing(true)} className="text-ink/55 hover:underline">
+            Cambiar enlace
+          </button>
+          <button type="button" onClick={() => save(null)} disabled={busy} className="text-ink/55 hover:underline">
+            Quitar
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => setEditing(true)} className="font-semibold text-ink/60 hover:underline" data-testid="fb-mk-add">
+          + Agregar enlace de Marketplace
+        </button>
+      )}
+    </div>
+  )
 }
 
 // V7-M4 — «¿Cuántos productos tiene esta publicación?» Confirmación manual que gana a la detección automática
@@ -113,7 +170,7 @@ function StructureControl({ item, onStructure }) {
   )
 }
 
-function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates }) {
+function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload }) {
   const [open, setOpen] = useState(false)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
   const others = (item.media || []).length - photos.length
@@ -179,6 +236,9 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
                 <ExternalLink size={14} aria-hidden="true" /> Ver en Facebook
               </a>
             )}
+            {source === 'catalog' && !catalogLinks(item).length && (
+              <span className="text-xs text-ink/45" title="Meta no entrega por la API el enlace a la publicación del producto">Sin enlace a la publicación</span>
+            )}
             {source === 'catalog' &&
               catalogLinks(item).map((l) => (
                 <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink" data-testid="fb-catalog-link">
@@ -188,6 +248,7 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
           </div>
         </div>
       </div>
+      {source === 'catalog' && <MarketplaceLink item={item} onSaved={onReload} />}
       {source === 'post' && onStructure && item.candidate_count != null && (
         <StructureControl item={item} onStructure={onStructure} />
       )}
@@ -198,13 +259,10 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
             <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-7" aria-label="Fotos de la publicación">
               {item.media.map((m, i) => (
                 <li key={`${m.id || m.src}-${i}`} className="space-y-1">
-                  {m.src ? (
-                    <img src={m.src} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-square w-full rounded-xl bg-ink/5 object-cover" />
-                  ) : (
-                    <div className="aspect-square w-full rounded-xl bg-ink/5" />
-                  )}
+                  <SafeImg src={m.src} className="aspect-square w-full rounded-xl" />
                   <p className="truncate text-[11px] text-ink/50">
                     {m.type === 'photo' ? 'Foto' : m.type === 'video' ? 'Vídeo' : 'Otro'}
+                    {m.external ? ' · otro sitio (no se importa)' : ''}
                     {m.width ? ` · ${m.width}×${m.height}` : ''}
                   </p>
                 </li>
@@ -256,6 +314,8 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const [categories, setCategories] = useState([])
   const [editing, setEditing] = useState(null) // { candidate, item }
   const [dupIndex, setDupIndex] = useState(null)
+  const [marketplace, setMarketplace] = useState('all') // V7-M5
+  const [photosRun, setPhotosRun] = useState(null) // { running, ...totales }
 
   const catalogMissing = isCatalog && !status.catalogConfigured
   const since = run?.startedAt || null
@@ -282,7 +342,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const loadList = useCallback(async () => {
     setListError(null)
     try {
-      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog ? relevance : null, detected: isCatalog ? 'any' : detected, confirmed: isCatalog ? 'all' : confirmed })
+      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog ? relevance : null, detected: isCatalog ? 'any' : detected, confirmed: isCatalog ? 'all' : confirmed, marketplace: isCatalog ? marketplace : 'all' })
       setList(res)
       setCands(await candidatesFor(res.rows.map((r) => r.id)).catch(() => new Map()))
     } catch (e) {
@@ -296,7 +356,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
             : 'No se pudo cargar la lista.',
       )
     }
-  }, [source, filter, query, page, since, relevance, detected, confirmed, isCatalog])
+  }, [source, filter, query, page, since, relevance, detected, confirmed, marketplace, isCatalog])
 
   useEffect(() => {
     loadRun()
@@ -504,6 +564,23 @@ export default function SourceItemsPanel({ source, status, connected }) {
   }
   const duplicates = useCallback((c) => duplicateInfo(dupIndex, c), [dupIndex])
 
+  // V7-M5 — «Actualizar fotos de los relacionados» (punto 4): se vuelven a pedir TODAS las fotos de cada producto
+  // relacionado y se quitan las rotas. No copia nada al Storage.
+  const refreshPhotos = async () => {
+    setPhotosRun({ running: true, processed: 0, photos: 0, broken: 0, external: 0, onlyOne: 0, fields: {} })
+    try {
+      const total = await runCatalogPhotosLoop({ call: metaImport, onProgress: (t) => setPhotosRun({ running: true, ...t }) })
+      setPhotosRun({ running: false, ...total })
+      toast.success(`Fotos actualizadas en ${total.processed} productos relacionados.`)
+      await runDetectLoop({ source: 'catalog', call: metaCandidates })
+    } catch (e) {
+      setPhotosRun(null)
+      toast.error(FETCH_ERRORS[e.code] || e.message || 'No se pudieron actualizar las fotos')
+    } finally {
+      await refreshAll()
+    }
+  }
+
   const canResume = run && run.hasMore && (run.status === 'partial' || run.status === 'running')
   const disabledReason = !connected ? 'Primero conecta la página en la pestaña Conexión.' : null
   const busy = fetching || !!detecting
@@ -604,7 +681,27 @@ export default function SourceItemsPanel({ source, status, connected }) {
                   Volver a detectar todo
                 </button>
               )}
+              {isCatalog && !fetching && relStats?.relevant > 0 && (
+                <button type="button" className="btn-secondary" disabled={!connected || busy || photosRun?.running} onClick={refreshPhotos} data-testid="fb-photos-refresh">
+                  {photosRun?.running ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Images size={16} aria-hidden="true" />} Actualizar fotos de los relacionados ({relStats.relevant})
+                </button>
+              )}
             </div>
+            {isCatalog && photosRun && (
+              <div className="rounded-2xl bg-ink/5 p-3 text-sm" role="status" data-testid="fb-photos-summary">
+                <p className="font-semibold">
+                  {photosRun.running ? 'Actualizando fotos…' : 'Fotos actualizadas'} · {photosRun.processed} productos · {photosRun.photos} fotos en total
+                </p>
+                <p className="text-ink/60">
+                  Rotas quitadas: {photosRun.broken} · De otro sitio (no se importan): {photosRun.external} · Productos con una sola foto: {photosRun.onlyOne}
+                </p>
+                {!photosRun.running && Object.keys(photosRun.fields).length > 0 && (
+                  <p className="mt-1 text-xs text-ink/50">
+                    De dónde vinieron: {Object.entries(photosRun.fields).map(([f, n]) => `${f}: ${n}`).join(' · ')}. Si un producto tiene una sola foto aquí, es la única que Meta entrega por la API para ese producto.
+                  </p>
+                )}
+              </div>
+            )}
           </>
         )}
       </section>
@@ -633,6 +730,26 @@ export default function SourceItemsPanel({ source, status, connected }) {
                   {relStats ? ` (${relStats[f.id]})` : ''}
                 </button>
               ))}
+            </div>
+          )}
+          {isCatalog && (
+            <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filtrar por Marketplace" data-testid="fb-mk-filter">
+              <span className="text-ink/50">Marketplace:</span>
+              {MARKETPLACE_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={marketplace === f.id}
+                  onClick={() => {
+                    setMarketplace(f.id)
+                    setPage(1)
+                  }}
+                  className={`rounded-full px-3 py-1 font-semibold transition ${marketplace === f.id ? 'bg-navy-500 text-white' : 'bg-ink/5 text-ink/60 hover:text-ink'}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <span className="text-ink/40">Meta no indica cuáles están en Marketplace: agrega el enlace a mano en cada producto.</span>
             </div>
           )}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -747,6 +864,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
                       onDiscard={onDiscard}
                       onAdd={onAdd}
                       duplicates={duplicates}
+                      onReload={refreshAll}
                     />
                   ))}
                 </ul>

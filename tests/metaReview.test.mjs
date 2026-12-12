@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { loadConfig } from '../netlify/lib/meta/config.mjs'
 import { detectBatch } from '../netlify/lib/meta/candidates.mjs'
+import { DETECTOR_VERSION } from '../netlify/lib/meta/detect.mjs'
 import { setStructures, confirmStructuresByQuery, validateCandidateFields, reviewedStatus, saveCandidate, discardCandidates, createCandidate, structureFromCount } from '../netlify/lib/meta/review.mjs'
 import { catalogImages, normalizeCatalogProduct } from '../netlify/lib/meta/normalize.mjs'
 import { encryptSecret, parseTokenKey } from '../netlify/lib/meta/crypto.mjs'
@@ -42,6 +43,7 @@ function memoryRepo(items) {
     getCandidates: async (ids) => db.cands.filter((c) => ids.includes(c.id)),
     updateCandidate: async (id, patch) => Object.assign(db.cands.find((c) => c.id === id), patch),
     getSourceItem: async (id) => db.items.find((i) => i.id === id) || null,
+    galleryRefsExist: async () => new Set(),
     maxOrdinal: async (id) => Math.max(0, ...db.cands.filter((c) => c.source_item_id === id).map((c) => c.ordinal)),
     categoryIds: async () => [CAT],
   }
@@ -107,7 +109,7 @@ test('Guardar la ficha: queda revisada, «Volver a detectar» no la pisa, e impo
   await detectBatch({ cfg, repo, source: 'post', force: true })
   assert.equal(repo.db.cands.find((x) => x.id === c.id).name, 'Libro Te Amo, Mamá (tapa dura)')
   assert.equal(repo.db.cands.filter((x) => x.source_item_id === uuid(1)).length, 3, 'la revisada + las otras 2 regeneradas, sin duplicar')
-  repo.db.cands.find((x) => x.id === c.id).status = 'imported'
+  Object.assign(repo.db.cands.find((x) => x.id === c.id), { status: 'imported', product_id: uuid(7777) })
   await assert.rejects(saveCandidate({ cfg, repo, user: USER, id: c.id, fields: { name: 'X', condition: 'Nuevo' } }), (e) => e.code === 'imported')
 })
 
@@ -132,7 +134,7 @@ test('Detector nuevo: lo detectado con la versión anterior se vuelve a procesar
   repo.db.items[0].detected_hash = 'h1'
   repo.db.items[0].detected_version = 1
   const r = await detectBatch({ cfg, repo, source: 'post' })
-  assert.deepEqual([r.items, repo.db.items[0].candidate_count, repo.db.items[0].detected_version], [1, 1, 2])
+  assert.deepEqual([r.items, repo.db.items[0].candidate_count, repo.db.items[0].detected_version], [1, 1, DETECTOR_VERSION])
 })
 
 test('Catálogo: todas las fotos (images, adicionales y CDN como respaldo), sin repetir y con id estable', () => {

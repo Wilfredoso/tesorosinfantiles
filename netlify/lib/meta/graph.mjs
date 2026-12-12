@@ -126,6 +126,19 @@ export function createGraphClient({ version, appId, appSecret, fetchImpl = globa
       const r = await request(`${catalogId}/products`, { token: userToken, params: { fields, limit, after } })
       return { data: r.data || [], after: r.paging?.next ? r.paging?.cursors?.after || null : null }
     },
+    // V7-M5: galería de fotos subidas de la página (solo datos y dirección; nada se copia al Storage aquí)
+    pagePhotos: async (pageId, pageToken, { after = null, limit = 100, fields } = {}) => {
+      const r = await request(`${pageId}/photos`, { token: pageToken, params: { type: 'uploaded', fields, limit, after } })
+      return { data: r.data || [], after: r.paging?.next ? r.paging?.cursors?.after || null : null }
+    },
+    // V7-M5: dirección vigente de la versión más grande de una foto (las del CDN caducan con los días)
+    photoImages: async (photoId, pageToken) => {
+      const r = await request(String(photoId), { token: pageToken, params: { fields: 'images' } })
+      const best = [...(r.images || [])].sort((a, b) => (b.width || 0) - (a.width || 0))[0]
+      return best ? { src: best.source, width: best.width || null, height: best.height || null } : null
+    },
+    // V7-M5: un producto del catálogo, para volver a pedir todas sus fotos
+    product: (productId, userToken, fields) => request(String(productId), { token: userToken, params: { fields } }),
     // Retira la autorización de la app para el usuario (Desconectar)
     revokePermissions: (userToken) => request('me/permissions', { token: userToken, method: 'DELETE' }),
   }

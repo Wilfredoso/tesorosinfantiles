@@ -1,32 +1,35 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Search, Pencil, Ban, RotateCcw, ExternalLink, ImageOff, Copy, CheckCircle2, Info } from 'lucide-react'
+import { Search, Pencil, Ban, RotateCcw, ExternalLink, Copy, CheckCircle2, Info, Download, Loader2, CircleStop, HardDrive, AlertTriangle } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
-import { metaCandidates } from '../../../lib/metaApi.js'
-import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, catalogLinks } from '../../../lib/metaSources.js'
+import { metaCandidates, metaImport } from '../../../lib/metaApi.js'
+import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, catalogLinks, selectedReadyIds, runImportLoop, storageUsage, formatMB } from '../../../lib/metaSources.js'
+import SafeImg from './SafeImg.jsx'
 import CandidateEditor from './CandidateEditor.jsx'
 import { CALL_ERRORS } from './ConnectionPanel.jsx'
 
 // V7-M4 — Pestaña «Revisión»: todos los productos propuestos (de publicaciones y del catálogo) en una lista,
-// por estado. Aquí se corrige cada ficha antes de importarla. La importación (borradores en Productos) es M5.
+// por estado. Aquí se corrige cada ficha antes de importarla.
+// V7-M5: selección (se conserva entre páginas), «Importar seleccionadas» como BORRADORES y pestaña «Importados».
 
 const money = (v) => (v == null ? null : `Bs ${Number(v).toFixed(2)}`)
 
-function Row({ c, item, categoryName, dup, onEdit, onDiscard }) {
+function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy }) {
   const st = CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
   const ids = c.photo_ids?.length ? c.photo_ids : c.suggested_photo_ids || []
   const media = item?.media || []
   const thumb = media.find((m) => m.id === ids[0])?.src || media.find((m) => m.src)?.src
   const link = item ? (c.source === 'post' ? item.permalink && { href: item.permalink, label: 'Ver publicación' } : catalogLinks(item)[0]) : null
   return (
-    <li className="card flex gap-4 p-4" data-testid="fb-review-row">
-      {thumb ? (
-        <img src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-20 shrink-0 rounded-2xl bg-ink/5 object-cover" />
-      ) : (
-        <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-ink/5 text-ink/30" aria-hidden="true">
-          <ImageOff size={22} />
-        </span>
+    <li className={`card flex gap-4 p-4 ${c.selected ? 'ring-2 ring-coral-500' : ''}`} data-testid="fb-review-row">
+      {c.status === 'ready' && onSelect && (
+        <label className="flex shrink-0 items-start pt-1">
+          <span className="sr-only">Seleccionar «{c.name}» para importar</span>
+          <input type="checkbox" checked={!!c.selected} disabled={busy} onChange={(e) => onSelect(c, e.target.checked)} className="h-5 w-5 accent-coral-500" data-testid="fb-review-select" />
+        </label>
       )}
+      <SafeImg src={thumb} className="h-20 w-20 shrink-0 rounded-2xl" label={false} />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="font-semibold leading-snug">{c.name || <span className="italic text-ink/45">Sin nombre</span>}</p>
@@ -49,7 +52,26 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard }) {
             ))}
           </ul>
         )}
-        {c.reviewed_at && c.status !== 'discarded' && (
+        {c.status === 'imported' && (
+          <p className="flex flex-wrap items-center gap-x-2 text-xs font-semibold text-navy-500" data-testid="fb-imported">
+            {c.product_id ? (
+              <>
+                <CheckCircle2 size={13} aria-hidden="true" /> Borrador creado (inactivo){c.imported_at ? ` el ${new Date(c.imported_at).toLocaleDateString('es-BO')}` : ''} ·
+                <Link to={`/admin/productos?buscar=${encodeURIComponent(c.name || '')}`} className="text-coral-700 underline">
+                  Ver en Productos
+                </Link>
+              </>
+            ) : (
+              <>El producto se eliminó en la tienda: puedes volver a importarlo desde «Listos para importar».</>
+            )}
+          </p>
+        )}
+        {c.import_error && (
+          <p className="flex items-center gap-1 text-[11px] font-semibold text-coral-700">
+            <AlertTriangle size={12} aria-hidden="true" /> {c.import_error}
+          </p>
+        )}
+        {c.reviewed_at && c.status !== 'discarded' && c.status !== 'imported' && (
           <p className="flex items-center gap-1 text-[11px] font-semibold text-[#2B7A5C]">
             <CheckCircle2 size={12} aria-hidden="true" /> Revisado{c.reviewed_by ? ` por ${c.reviewed_by}` : ''}
           </p>
@@ -94,6 +116,11 @@ export default function ReviewPanel() {
   const [categories, setCategories] = useState([])
   const [dupIndex, setDupIndex] = useState(null)
   const [editing, setEditing] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [importing, setImporting] = useState(null) // { done, total, ok, failed }
+  const [lastImport, setLastImport] = useState(null)
+  const [usage, setUsage] = useState(null)
+  const stopRef = useRef(false)
 
   const load = useCallback(async () => {
     setError(null)
@@ -108,6 +135,57 @@ export default function ReviewPanel() {
   }, [status, source, reviewed, query, page])
 
   const loadDupes = useCallback(() => loadDuplicateIndex().then(setDupIndex).catch(() => setDupIndex(null)), [])
+  const loadUsage = useCallback(() => storageUsage().then(setUsage).catch(() => setUsage(null)), [])
+  useEffect(() => {
+    loadUsage()
+  }, [loadUsage])
+
+  const onSelect = async (c, selected) => {
+    setBusy(true)
+    try {
+      await metaCandidates({ action: 'select', ids: [c.id], selected })
+      await load()
+    } catch (e) {
+      toast.error(CALL_ERRORS[e.code] || e.message || 'No se pudo seleccionar')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const selectAll = async (selected) => {
+    setBusy(true)
+    try {
+      const r = await metaCandidates({ action: 'select-query', source, reviewed, q: query, selected })
+      toast.success(selected ? `${r.changed} fichas listas seleccionadas` : 'Selección quitada')
+      await load()
+    } catch (e) {
+      toast.error(CALL_ERRORS[e.code] || e.message || 'No se pudo seleccionar')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const importSelected = async () => {
+    const ids = await selectedReadyIds()
+    if (!ids.length) return toast('No hay fichas listas seleccionadas', { icon: 'ℹ️' })
+    if (!window.confirm(`¿Importar ${ids.length} producto(s) como BORRADORES (inactivos, no visibles en la tienda)? Se copiarán a tu Storage solo sus imágenes elegidas.`)) return
+    stopRef.current = false
+    setImporting({ done: 0, total: ids.length, ok: 0, failed: 0 })
+    try {
+      const r = await runImportLoop({ ids, call: metaImport, onProgress: setImporting, shouldStop: () => stopRef.current })
+      const ok = r.results.filter((x) => x.ok)
+      const failed = r.results.filter((x) => !x.ok)
+      const warned = ok.filter((x) => x.warnings?.length)
+      setLastImport({ ok: ok.length, already: ok.filter((x) => x.already).length, failed: failed.length, warned: warned.length, pending: r.pending.length, images: ok.reduce((n, x) => n + (x.images || 0), 0) })
+      if (failed.length) toast.error(`${failed.length} no se pudieron importar: revisa el aviso en cada ficha.`)
+      else toast.success(`${ok.length} borrador(es) creados en Productos.`)
+    } catch (e) {
+      toast.error(CALL_ERRORS[e.code] || e.message || 'No se pudo importar')
+    } finally {
+      setImporting(null)
+      await load()
+      loadUsage()
+      loadDupes()
+    }
+  }
 
   useEffect(() => {
     load()
@@ -163,9 +241,53 @@ export default function ReviewPanel() {
         <Info size={18} className="shrink-0" aria-hidden="true" />
         <span>
           Corrige cada producto con los mismos datos del formulario de Productos. Queda <strong>listo para importar</strong> cuando tiene nombre,
-          categoría, precio y condición. La importación como borrador (no visible en la tienda hasta que lo actives) llega en la próxima entrega.
+          categoría, precio y condición. Al importar se crea como <strong>borrador inactivo</strong> en Productos (no visible en la tienda hasta
+          que lo actives) y se copian a tu Storage <strong>solo sus imágenes elegidas</strong>.
         </span>
       </p>
+
+      <section className="card space-y-3 p-4" aria-label="Importar" data-testid="fb-import-bar">
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm font-semibold">
+            Seleccionadas para importar: <span data-testid="fb-selected-count">{counts?.selected ?? 0}</span>
+          </p>
+          {status === 'ready' && (
+            <>
+              <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={busy || !!importing || !list?.count} onClick={() => selectAll(true)} data-testid="fb-select-all">
+                Seleccionar las {list?.count ?? 0} listas de este filtro
+              </button>
+              <button type="button" className="btn-secondary px-3 py-1.5 text-sm" disabled={busy || !!importing || !counts?.selected} onClick={() => selectAll(false)}>
+                Quitar selección
+              </button>
+            </>
+          )}
+          {!importing ? (
+            <button type="button" className="btn-primary ml-auto px-4 py-2 text-sm" disabled={busy || !counts?.selected} onClick={importSelected} data-testid="fb-import">
+              <Download size={16} aria-hidden="true" /> Importar seleccionadas ({counts?.selected ?? 0})
+            </button>
+          ) : (
+            <button type="button" className="btn-secondary ml-auto px-4 py-2 text-sm" onClick={() => (stopRef.current = true)} data-testid="fb-import-stop">
+              <CircleStop size={16} aria-hidden="true" /> Detener
+            </button>
+          )}
+        </div>
+        {importing && (
+          <p className="flex items-center gap-2 rounded-2xl bg-mint-100/60 p-3 text-sm" role="status" data-testid="fb-import-progress">
+            <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Importando {importing.done} de {importing.total}… (bien: {importing.ok}, con error: {importing.failed})
+          </p>
+        )}
+        {lastImport && !importing && (
+          <p className="rounded-2xl bg-ink/5 p-3 text-sm" role="status" data-testid="fb-import-result">
+            Última importación: <strong>{lastImport.ok}</strong> borradores ({lastImport.images} imágenes){lastImport.already ? ` · ${lastImport.already} ya estaban importados` : ''}
+            {lastImport.warned ? ` · ${lastImport.warned} con alguna imagen que no se pudo copiar` : ''}
+            {lastImport.failed ? ` · ${lastImport.failed} con error` : ''}
+            {lastImport.pending ? ` · ${lastImport.pending} sin procesar (detenido)` : ''}. Actívalos en <Link to="/admin/productos" className="text-coral-700 underline">Productos</Link> cuando quieras publicarlos.
+          </p>
+        )}
+        <p className="flex items-center gap-2 text-xs text-ink/55" data-testid="fb-storage">
+          <HardDrive size={14} aria-hidden="true" /> Imágenes copiadas desde Facebook: {usage ? `${usage.count} (${formatMB(usage.bytes)})` : '…'} · plan Free de Supabase: 1 GB en total para todo el Storage. Solo se copian las imágenes elegidas de los productos importados.
+        </p>
+      </section>
 
       <div className="flex flex-wrap gap-1 rounded-full bg-ink/5 p-1 sm:w-fit" role="group" aria-label="Estado de los productos" data-testid="fb-review-status">
         {REVIEW_FILTERS.map((f) => (
@@ -225,7 +347,7 @@ export default function ReviewPanel() {
           ) : (
             <ul className="space-y-3">
               {list.rows.map((c) => (
-                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} />
+                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={c.status === 'imported' ? null : duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} onSelect={onSelect} busy={busy || !!importing} />
               ))}
             </ul>
           )}
