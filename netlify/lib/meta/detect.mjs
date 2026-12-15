@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 // con N cuentos…), las líneas en blanco separan listas y se respeta la estructura confirmada a mano.
 // v3 (M5): «🩷 Colección Animales: tiene 6 mini libros (bosque, granja…)» es UN producto con su contenido;
 // productos con la misma viñeta separados por líneas en blanco siguen siendo la misma lista.
-export const DETECTOR_VERSION = 3
+export const DETECTOR_VERSION = 4
 export const AGE_GROUPS = ['0-12 meses', '1-2 años', '2-3 años', '3-4 años', '4-5 años', '5-6 años']
 const AGE_RANGES = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]
 const MAX_NAME = 120
@@ -201,6 +201,17 @@ const stripPrice = (s) =>
 // Detección principal
 // ---------------------------------------------------------------------------
 // item: { id, message, media: [{ id, type, description }] } → { kind, reason, candidates[], unassignedPhotoIds[] }
+// «A y B: …», «A, B y C: …» al inicio de la publicación → nombres de varios productos (solo si se confirmó «Varios»)
+export function titleList(text) {
+  const m = /^(.{3,160}?)\s*:\s*\S/.exec(String(text ?? '').trim())
+  if (!m) return null
+  const parts = m[1]
+    .split(/\s*,\s*|\s+y\s+|\s+e\s+(?=[iíIÍ])/)
+    .map((x) => x.trim())
+    .filter((x) => x.length >= 3)
+  return parts.length >= 2 && parts.length <= 6 ? parts : null
+}
+
 export function detectProducts(item, opts = {}) {
   const message = String(item?.message ?? '')
   const photos = (item?.media || []).filter((m) => m.type === 'photo' && m.id)
@@ -288,7 +299,13 @@ export function detectProducts(item, opts = {}) {
 
   let kind
   let names = []
-  if (structure === 'multi' && !list && !inline) {
+  // V7-M5b (punto 4): marcada «Varios productos» y sin lista, pero el título los nombra
+  // («Fábulas de Animales y Fábulas de la Granja: dos hermosos libros…» → 2 productos)
+  const titled = structure === 'multi' && !list && !inline ? titleList(content[0]?.text) : null
+  if (titled) {
+    kind = 'multi'
+    names = titled.map((n) => ({ name: trimName(n), segment: content[0].raw, confident: true, price: null }))
+  } else if (structure === 'multi' && !list && !inline) {
     kind = 'single'
     names = [{ name: nameOf(firstName), segment: firstName?.raw || '', confident: false, price: null }]
     issuesFromStructure.push('lista_no_encontrada')
@@ -301,9 +318,11 @@ export function detectProducts(item, opts = {}) {
     if (!isSet && !structure) issuesFromStructure.push('confirmar_estructura')
   } else if (isSet || (!listBlocks.length && !inline)) {
     kind = isSet ? 'set' : 'single'
-    const t = content.find((l) => l.type === 'title' || l.type === 'header') || firstTitle
-    const name = trimName(stripPrice(t?.text || '').replace(/:\s*$/, ''))
-    names = [{ name, segment: t?.raw || '', confident: !!t && t.type !== 'sentence' && name.length >= 3, price: null }]
+    // V7-M5b: si el texto empieza con «Nombre: frase…», el nombre es lo que va antes de los dos puntos
+    const lead = content[0]?.type === 'sentence' ? /^(.{3,80}?)\s*:\s*\S/.exec(stripPrice(content[0].text)) : null
+    const t = lead ? content[0] : content.find((l) => l.type === 'title' || l.type === 'header') || firstTitle
+    const name = lead ? trimName(lead[1]) : trimName(stripPrice(t?.text || '').replace(/:\s*$/, ''))
+    names = [{ name, segment: t?.raw || '', confident: !!lead || (!!t && t.type !== 'sentence' && name.length >= 3), price: null }]
     if (isSet && listBlocks[0] && !shared.description?.startsWith('Incluye:')) shared.description = [`Incluye: ${listBlocks[0].lines.map((l) => stripPrice(l.text)).join(', ')}.`, shared.description].filter(Boolean).join('\n')
   } else if (listBlocks.length) {
     kind = 'multi'

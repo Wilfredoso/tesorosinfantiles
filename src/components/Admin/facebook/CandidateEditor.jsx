@@ -177,9 +177,10 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                 </div>
                 <div>
                   <label htmlFor="ce-stock" className={label}>
-                    Stock
+                    Stock *
                   </label>
-                  <input id="ce-stock" type="number" step="1" min="0" inputMode="numeric" value={form.stock} onChange={set('stock')} className="input-field" {...a11y('stock')} />
+                  <input id="ce-stock" type="number" step="1" min="0" inputMode="numeric" required value={form.stock} onChange={set('stock')} className="input-field" {...a11y('stock')} />
+                  <p className="mt-1 text-xs text-ink/45">Obligatorio · número entero desde 0.</p>
                   {err('stock')}
                 </div>
               </div>
@@ -317,12 +318,17 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                 <p className="mt-1 text-xs text-ink/40">Elegir una foto no la copia: solo las elegidas se copian a tu Storage, al importar.</p>
               </div>
 
-              {item?.message && (
+              {(item?.message || item?.extra?.description) && (
                 <div className="rounded-2xl bg-ink/5 p-3 text-sm">
                   <button type="button" onClick={() => setShowSource((v) => !v)} aria-expanded={showSource} className="font-semibold text-coral-700 hover:underline">
                     {showSource ? 'Ocultar el texto original' : 'Ver el texto original'}
                   </button>
-                  {showSource && <p className="mt-2 max-h-60 overflow-y-auto whitespace-pre-line text-ink/70">{item.message}</p>}
+                  {/* V7-M5b (punto 5): en el catálogo el texto es el nombre + la descripción completa del producto */}
+                  {showSource && (
+                    <p className="mt-2 max-h-60 overflow-y-auto whitespace-pre-line text-ink/70" data-testid="ce-source-text">
+                      {[item.message, item.extra?.description && item.extra.description.trim() !== String(item.message || '').trim() ? item.extra.description : null].filter(Boolean).join('\n\n')}
+                    </p>
+                  )}
                   {item.permalink && candidate.source === 'post' && (
                     <a href={item.permalink} target="_blank" rel="noopener noreferrer" className="mt-2 flex items-center gap-1 text-xs text-ink/55 hover:text-ink">
                       <ExternalLink size={12} aria-hidden="true" /> Ver la publicación en Facebook

@@ -104,8 +104,10 @@ test('Guardar la ficha: queda revisada, «Volver a detectar» no la pisa, e impo
   await detectBatch({ cfg, repo, source: 'post' })
   const c = repo.db.cands[0]
   await assert.rejects(saveCandidate({ cfg, repo, user: USER, id: c.id, fields: { name: '', condition: 'Nuevo' } }), (e) => e.status === 422 && !!e.extra.errors.name)
-  const saved = await saveCandidate({ cfg, repo, user: USER, id: c.id, fields: { name: 'Libro Te Amo, Mamá (tapa dura)', price: 85, category_id: CAT, condition: 'Nuevo', photo_ids: ['ph1_0', 'ph1_2'] } })
-  assert.deepEqual([saved.status, saved.reviewed_by, saved.photo_ids, saved.suggested_photo_ids], ['ready', 'a@b.c', ['ph1_0', 'ph1_2'], []])
+  const saved = await saveCandidate({ cfg, repo, user: USER, id: c.id, fields: { name: 'Libro Te Amo, Mamá (tapa dura)', price: 85, category_id: CAT, stock: '', condition: 'Nuevo', photo_ids: ['ph1_0', 'ph1_2'] } }).catch((e) => e)
+  assert.equal(saved.extra?.errors?.stock, 'El stock es obligatorio (puede ser 0)', 'punto 2: stock obligatorio')
+  const saved2 = await saveCandidate({ cfg, repo, user: USER, id: c.id, fields: { name: 'Libro Te Amo, Mamá (tapa dura)', price: 85, category_id: CAT, stock: '0', condition: 'Nuevo', photo_ids: ['ph1_0', 'ph1_2'] } })
+  assert.deepEqual([saved2.status, saved2.reviewed_by, saved2.photo_ids, saved2.suggested_photo_ids], ['ready', 'a@b.c', ['ph1_0', 'ph1_2'], []])
   await detectBatch({ cfg, repo, source: 'post', force: true })
   assert.equal(repo.db.cands.find((x) => x.id === c.id).name, 'Libro Te Amo, Mamá (tapa dura)')
   assert.equal(repo.db.cands.filter((x) => x.source_item_id === uuid(1)).length, 3, 'la revisada + las otras 2 regeneradas, sin duplicar')

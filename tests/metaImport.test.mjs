@@ -67,7 +67,7 @@ function world() {
     getGalleryItems: async (ids) => ids.map((i) => db.items.get(i)).filter((x) => x?.source === 'photo'),
     getMediaImage: async (itemId, mediaId) => { const sha = db.links.get(`${itemId}|${mediaId}`); return sha ? db.images.get(sha) : null },
     getImage: async (sha) => db.images.get(sha) || null,
-    uploadImage: async (path, buf) => { db.uploads++; db.storage.set(path, buf) },
+    uploadImage: async (path, buf) => { if (db.storage.has(path)) return false; db.uploads++; db.storage.set(path, buf); return true },
     publicUrl: (path) => `https://x.supabase.co/storage/v1/object/public/product-images/${path}`,
     insertImage: async (row) => { if (!db.images.has(row.sha256)) db.images.set(row.sha256, row); return db.images.get(row.sha256) },
     linkMediaImage: async (itemId, mediaId, sha) => db.links.set(`${itemId}|${mediaId}`, sha),
@@ -102,10 +102,12 @@ test('Importar: crea el borrador con SOLO las imágenes elegidas, en su orden; l
   assert.deepEqual(r.results.map((x) => [x.ok, x.images]), [[true, 2], [true, 1]])
   assert.deepEqual(r.remaining, [])
   assert.equal(repo.db.uploads, 2, 'f3 y f1: la f1 del segundo producto se reutiliza')
+  // V7-M5b (punto 3): el archivo lleva el nombre del producto y su número de foto (sin tildes)
+  assert.deepEqual([...repo.db.storage.keys()].sort(), ['products/meta/Te Amo Mama01.png', 'products/meta/Te Amo Mama02.png'])
   assert.ok(!log.some(([u]) => /f2|f4/.test(u)), 'las fotos no elegidas ni se descargan')
   const [p1, p2] = repo.db.products
   assert.deepEqual([p1.is_active, p1.stock, p1.images.length], [false, 2, 2])
-  assert.match(p1.images[0], /products\/meta\/[0-9a-f]{64}\.png$/, 'la primera elegida (f3) es la principal')
+  assert.match(p1.images[0], /products\/meta\/Te Amo Mama01\.png$/, 'la primera elegida (f3) es la principal')
   assert.equal(p2.images[0], p1.images[1], 'misma foto, mismo archivo')
   // Repetir no duplica
   const again = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
@@ -191,4 +193,12 @@ test('Selección para importar y enlace de Marketplace', async () => {
   await setMarketplaceUrl({ cfg, repo, itemId: uuid(3), url: 'https://m.facebook.com/marketplace/item/555555/' })
   assert.equal(repo.db.mk, 'https://www.facebook.com/marketplace/item/555555/')
   await assert.rejects(setMarketplaceUrl({ cfg, repo, itemId: uuid(3), url: 'https://facebook.com/' }), (e) => e.status === 422)
+})
+
+test('Nombre de archivo de las fotos: nombre del producto + número, sin tildes; si ya existe, (2)', async () => {
+  const { productFileName } = await import('../netlify/lib/meta/importer.mjs')
+  assert.equal(productFileName('El Viejo Mc Donald Tiene una Granja', 1, 'jpg'), 'El Viejo Mc Donald Tiene una Granja01.jpg')
+  assert.equal(productFileName('Fábulas: Muñecos & Niños 🧸', 3, 'png'), 'Fabulas Munecos Ninos03.png')
+  assert.equal(productFileName('', 12, 'webp', 2), 'Producto12 (2).webp')
+  assert.ok(productFileName('x'.repeat(300), 1, 'jpg').length <= 80 + 7)
 })

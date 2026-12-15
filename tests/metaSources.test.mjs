@@ -90,8 +90,11 @@ test('Enlaces del catálogo (M5): ningún enlace que lleve al perfil; Marketplac
 test('Posibles duplicados: mismo nombre (sin tildes ni emojis) en otra publicación o en la tienda', () => {
   assert.equal(nameKey('📚 Pequeñas Aventuras: La Granja!'), 'pequenas aventuras la granja')
   const index = new Map([[nameKey('Pequeñas Aventuras: La granja'), { candidates: [{ id: 'a', source_item_id: 'p1' }, { id: 'b', source_item_id: 'p2' }], products: [] }], [nameKey('Peluche oso'), { candidates: [{ id: 'c', source_item_id: 'p3' }], products: ['Peluche Oso'] }]])
-  assert.deepEqual(duplicateInfo(index, { id: 'a', source_item_id: 'p1', name: 'PEQUEÑAS AVENTURAS: LA GRANJA' }), { otherCandidates: 1, inStore: false })
-  assert.deepEqual(duplicateInfo(index, { id: 'c', source_item_id: 'p3', name: 'Peluche oso' }), { otherCandidates: 0, inStore: true })
+  assert.deepEqual(duplicateInfo(index, { id: 'a', source_item_id: 'p1', name: 'PEQUEÑAS AVENTURAS: LA GRANJA' }), { otherCandidates: 1, inStore: false, key: 'pequenas aventuras la granja', name: 'PEQUEÑAS AVENTURAS: LA GRANJA' })
+  assert.deepEqual(duplicateInfo(index, { id: 'c', source_item_id: 'p3', name: 'Peluche oso' }), { otherCandidates: 0, inStore: true, key: 'peluche oso', name: 'Peluche oso' })
+  // V7-M5b: ya decidido (descartada o confirmada) → sin aviso
+  assert.equal(duplicateInfo(index, { id: 'a', source_item_id: 'p1', name: 'Pequeñas aventuras: la granja', duplicate_resolved_at: '2026-12-14' }), null)
+  assert.equal(duplicateInfo(index, { id: 'a', source_item_id: 'p1', name: 'Pequeñas aventuras: la granja', status: 'discarded' }), null)
   assert.equal(duplicateInfo(index, { id: 'z', source_item_id: 'p9', name: 'Otro' }), null)
 })
 
@@ -141,4 +144,64 @@ test('Bucle «Actualizar fotos»: suma los lotes hasta terminar', async () => {
   assert.deepEqual([t.processed, t.photos, t.broken, t.onlyOne], [13, 30, 2, 5])
   assert.deepEqual(t.fields, { image_url: 13, images: 15, additional_image_urls: 2 })
   assert.equal(formatMB(1572864), '1,5 MB')
+})
+
+// ---------------------------------------------------------------------------
+// V7-M5b
+// ---------------------------------------------------------------------------
+import { groupDuplicates, fichaScore, recommendFicha, keepTargetFor, fichaLinks, DETECTED_OR, structureOf } from '../src/lib/metaSources.js'
+
+test('Posibles duplicados: se agrupan por nombre entre publicaciones y catálogo, con estado y alcance', () => {
+  const rows = [
+    { id: 'a', name: 'Terra Mágica de Unicornios y Hadas', source: 'post', source_item_id: 'p1', status: 'ready' },
+    { id: 'b', name: '🦄 TERRA MAGICA de unicornios y hadas', source: 'post', source_item_id: 'p2', status: 'incomplete' },
+    { id: 'c', name: 'Terra mágica de unicornios y hadas', source: 'catalog', source_item_id: 'k1', status: 'ready' },
+    { id: 'd', name: 'Xilófono', source: 'post', source_item_id: 'p3', status: 'ready' },
+    { id: 'e', name: 'Xilófono', source: 'post', source_item_id: 'p3', status: 'ready' }, // misma publicación: no es duplicado
+    { id: 'f', name: 'Oso de peluche', source: 'post', source_item_id: 'p4', status: 'ready', duplicate_resolved_at: 'x' },
+    { id: 'g', name: 'Oso de peluche', source: 'catalog', source_item_id: 'k2', status: 'discarded', discard_reason: 'duplicate' },
+    { id: 'h', name: 'Cubo', source: 'catalog', source_item_id: 'k3', status: 'ready' },
+    { id: 'i', name: 'Cubo', source: 'catalog', source_item_id: 'k4', status: 'discarded' }, // descarte normal: no cuenta
+  ]
+  const pending = groupDuplicates(rows, { state: 'pending' })
+  assert.deepEqual(pending.map((g) => [g.key, g.members.length]), [['terra magica de unicornios y hadas', 3]])
+  assert.deepEqual(groupDuplicates(rows, { state: 'done' }).map((g) => g.key), ['oso de peluche'])
+  assert.equal(groupDuplicates(rows, { state: 'pending', scope: 'mixed' }).length, 1)
+  assert.equal(groupDuplicates(rows, { state: 'pending', scope: 'post' }).length, 0)
+  assert.equal(groupDuplicates(rows, { state: 'pending', q: 'unicornio' }).length, 1)
+  assert.equal(groupDuplicates(rows, { state: 'pending', q: 'xilo' }).length, 0)
+})
+
+test('Ficha recomendada: más datos, luego más fotos, luego la más reciente; «Descartar por duplicado» apunta a la que se queda', () => {
+  const m = (id, c, item) => ({ c: { id, status: 'ready', ...c }, item, score: fichaScore({ id, ...c }, item) })
+  const a = m('a', { price: 100, category_id: 'k', photo_ids: ['1'] }, { id: 'p1', source: 'post', created_time: '2026-11-01', media: [] })
+  const b = m('b', { price: 100, category_id: 'k', description: 'x', width_cm: 2, length_cm: 3, photo_ids: [] }, { id: 'k1', source: 'catalog', first_seen: '2026-12-01', media: [{ type: 'photo' }, { type: 'photo' }] })
+  const c = m('c', { price: 100, category_id: 'k', description: 'x', width_cm: 2, length_cm: 3, photo_ids: ['1', '2', '3'] }, { id: 'p2', source: 'post', created_time: '2026-10-01', media: [] })
+  assert.deepEqual([b.score.photos, b.score.filled, b.score.missing], [2, 4, ['grupo etario']])
+  assert.equal(recommendFicha([a, b, c]), 'c')
+  const group = { members: [a, b, c], recommended: 'c' }
+  assert.equal(keepTargetFor(group, 'a'), 'c')
+  c.c.status = 'discarded'
+  b.c.duplicate_resolved_at = 'x'
+  assert.equal(keepTargetFor(group, 'a'), 'b', 'la confirmada manda')
+})
+
+test('Enlaces de la ficha: publicación, Marketplace y «Ver publicación» de la publicación descartada como duplicado', () => {
+  assert.deepEqual(fichaLinks({ source: 'post', permalink: 'https://facebook.com/p/1', marketplace_url: 'https://www.facebook.com/marketplace/item/123456/' }), [
+    { href: 'https://facebook.com/p/1', label: 'Ver publicación' },
+    { href: 'https://www.facebook.com/marketplace/item/123456/', label: 'Ver en Marketplace' },
+  ])
+  assert.deepEqual(fichaLinks({ source: 'catalog', permalink: 'https://facebook.com/' }, { posts: ['https://facebook.com/p/9'], marketplace: ['https://www.facebook.com/marketplace/item/777777/'] }), [
+    { href: 'https://facebook.com/p/9', label: 'Ver publicación' },
+    { href: 'https://www.facebook.com/marketplace/item/777777/', label: 'Ver en Marketplace' },
+  ])
+  assert.deepEqual(fichaLinks({ source: 'catalog', permalink: 'https://facebook.com/' }), [])
+})
+
+test('Punto 4: «Varios productos» confirmado a mano manda sobre lo detectado', () => {
+  assert.match(DETECTED_OR.many, /structure_override\.eq\.multi/)
+  assert.match(DETECTED_OR[1], /and\(structure_override\.is\.null,candidate_count\.eq\.1\)/)
+  assert.equal(structureOf({ structure_override: 'multi', candidate_count: 1 }), 'multi')
+  assert.equal(structureOf({ structure_override: null, candidate_count: 2 }), 'multi')
+  assert.equal(structureOf({ candidate_count: 0 }), 'none')
 })

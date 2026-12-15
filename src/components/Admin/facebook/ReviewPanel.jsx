@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { Search, Pencil, Ban, RotateCcw, ExternalLink, Copy, CheckCircle2, Info, Download, Loader2, CircleStop, HardDrive, AlertTriangle } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
 import { metaCandidates, metaImport } from '../../../lib/metaApi.js'
-import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, catalogLinks, selectedReadyIds, runImportLoop, storageUsage, formatMB } from '../../../lib/metaSources.js'
+import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, fichaLinks, loadRelatedLinks, loadDuplicateTargets, selectedReadyIds, runImportLoop, storageUsage, formatMB } from '../../../lib/metaSources.js'
 import SafeImg from './SafeImg.jsx'
 import CandidateEditor from './CandidateEditor.jsx'
 import { CALL_ERRORS } from './ConnectionPanel.jsx'
@@ -15,12 +15,13 @@ import { CALL_ERRORS } from './ConnectionPanel.jsx'
 
 const money = (v) => (v == null ? null : `Bs ${Number(v).toFixed(2)}`)
 
-function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy }) {
-  const st = CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
+// V7-M5b (punto 6): origen claro (Publicaciones / Catálogo) y enlaces «Ver publicación» y «Ver en Marketplace»
+function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, related, target, onShowDuplicates }) {
+  const st = c.status === 'discarded' && c.discard_reason === 'duplicate' ? { label: 'Descartada por duplicado', cls: 'bg-ink/10 text-ink/60' } : CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
   const ids = c.photo_ids?.length ? c.photo_ids : c.suggested_photo_ids || []
   const media = item?.media || []
   const thumb = media.find((m) => m.id === ids[0])?.src || media.find((m) => m.src)?.src
-  const link = item ? (c.source === 'post' ? item.permalink && { href: item.permalink, label: 'Ver publicación' } : catalogLinks(item)[0]) : null
+  const links = item ? fichaLinks(item, related) : []
   return (
     <li className={`card flex gap-4 p-4 ${c.selected ? 'ring-2 ring-coral-500' : ''}`} data-testid="fb-review-row">
       {c.status === 'ready' && onSelect && (
@@ -32,7 +33,12 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy }) 
       <SafeImg src={thumb} className="h-20 w-20 shrink-0 rounded-2xl" label={false} />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <p className="font-semibold leading-snug">{c.name || <span className="italic text-ink/45">Sin nombre</span>}</p>
+          <p className="flex flex-wrap items-center gap-2 font-semibold leading-snug">
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${c.source === 'catalog' ? 'bg-mint-100 text-[#2B7A5C]' : 'bg-navy-500 text-white'}`} data-testid="fb-review-source">
+              {c.source === 'catalog' ? 'Del Catálogo' : 'De Publicaciones'}
+            </span>
+            {c.name || <span className="italic text-ink/45">Sin nombre</span>}
+          </p>
           <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${st.cls}`}>{st.label}</span>
         </div>
         <p className="flex flex-wrap gap-x-3 text-xs text-ink/60">
@@ -41,7 +47,7 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy }) 
           <span>{c.condition}</span>
           <span>Stock {c.stock ?? 0}</span>
           <span>{ids.length} imagen{ids.length === 1 ? '' : 'es'}</span>
-          <span className="text-ink/45">{c.source === 'catalog' ? 'Catálogo' : 'Publicación'}{c.origin === 'manual' ? ' · a mano' : ''}</span>
+          {c.origin === 'manual' && <span className="text-ink/45">agregado a mano</span>}
         </p>
         {c.issues?.length > 0 && c.status !== 'discarded' && (
           <ul className="flex flex-wrap gap-1" aria-label="Pendientes">
@@ -79,6 +85,16 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy }) 
         {dup && (
           <p className="flex items-center gap-1 text-[11px] font-semibold text-coral-700" data-testid="fb-duplicate">
             <Copy size={12} aria-hidden="true" /> Posible duplicado: {[dup.inStore && 'ya existe en la tienda', dup.otherCandidates && `se repite en ${dup.otherCandidates} ficha(s) más`].filter(Boolean).join(' · ')}
+            {dup.otherCandidates > 0 && (
+              <button type="button" onClick={() => onShowDuplicates(c)} className="ml-1 underline hover:text-coral-500" data-testid="fb-show-dups">
+                Ver y decidir
+              </button>
+            )}
+          </p>
+        )}
+        {c.status === 'discarded' && c.discard_reason === 'duplicate' && (
+          <p className="text-[11px] text-ink/60">
+            {target ? `Duplicado de «${target.name || 'Sin nombre'}» · ${target.source === 'catalog' ? 'producto del Catálogo' : 'ficha de Publicaciones'}` : 'Descartada por duplicado'}
           </p>
         )}
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -92,11 +108,12 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy }) 
               {c.status === 'discarded' ? <RotateCcw size={14} aria-hidden="true" /> : <Ban size={14} aria-hidden="true" />} {c.status === 'discarded' ? 'Restaurar' : 'Descartar'}
             </button>
           )}
-          {link && (
-            <a href={link.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink">
-              <ExternalLink size={14} aria-hidden="true" /> {link.label}
+          {links.map((l) => (
+            <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink" data-testid="fb-review-link">
+              <ExternalLink size={14} aria-hidden="true" /> {l.label}
             </a>
-          )}
+          ))}
+          {c.source === 'catalog' && !links.some((l) => l.label === 'Ver publicación') && <span className="text-xs text-ink/40">Sin enlace a la publicación</span>}
         </div>
       </div>
     </li>
@@ -121,6 +138,10 @@ export default function ReviewPanel() {
   const [lastImport, setLastImport] = useState(null)
   const [usage, setUsage] = useState(null)
   const stopRef = useRef(false)
+  const [related, setRelated] = useState(new Map())
+  const [targets, setTargets] = useState(new Map())
+  const navigate = useNavigate()
+  const onShowDuplicates = (c) => navigate(`/admin/facebook?tab=duplicados&q=${encodeURIComponent(c.name || '')}`)
 
   const load = useCallback(async () => {
     setError(null)
@@ -128,6 +149,8 @@ export default function ReviewPanel() {
       const [l, c] = await Promise.all([listCandidates({ status, source, reviewed, q: query, page }), reviewCounts()])
       setList(l)
       setCounts(c)
+      setRelated(await loadRelatedLinks(l.rows.map((r) => r.id)).catch(() => new Map()))
+      setTargets(await loadDuplicateTargets(l.rows.map((r) => r.duplicate_of)).catch(() => new Map()))
     } catch (e) {
       console.error(e)
       setError(/category_id|stock|origin/.test(e?.message || '') ? 'Falta ejecutar la migración 023_v7_meta_review.sql en Supabase.' : 'No se pudo cargar la lista.')
@@ -206,6 +229,13 @@ export default function ReviewPanel() {
 
   const onDiscard = async (c, discard) => {
     try {
+      if (!discard && c.discard_reason === 'duplicate') {
+        await metaCandidates({ action: 'duplicate-restore', id: c.id })
+        await load()
+        loadDupes()
+        toast.success('Ficha restaurada.')
+        return
+      }
       await metaCandidates({ action: 'candidate-discard', ids: [c.id], discarded: discard })
       await load()
       loadDupes()
@@ -289,6 +319,11 @@ export default function ReviewPanel() {
         </p>
       </section>
 
+      <p className="text-sm">
+        <button type="button" onClick={() => navigate('/admin/facebook?tab=duplicados')} className="inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline" data-testid="fb-review-go-dups">
+          <Copy size={14} aria-hidden="true" /> Revisar posibles duplicados entre publicaciones y catálogo antes de importar
+        </button>
+      </p>
       <div className="flex flex-wrap gap-1 rounded-full bg-ink/5 p-1 sm:w-fit" role="group" aria-label="Estado de los productos" data-testid="fb-review-status">
         {REVIEW_FILTERS.map((f) => (
           <button
@@ -347,7 +382,7 @@ export default function ReviewPanel() {
           ) : (
             <ul className="space-y-3">
               {list.rows.map((c) => (
-                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={c.status === 'imported' ? null : duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} onSelect={onSelect} busy={busy || !!importing} />
+                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={c.status === 'imported' ? null : duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} onSelect={onSelect} busy={busy || !!importing} related={related.get(c.id)} target={c.duplicate_of ? targets.get(c.duplicate_of) : null} onShowDuplicates={onShowDuplicates} />
               ))}
             </ul>
           )}

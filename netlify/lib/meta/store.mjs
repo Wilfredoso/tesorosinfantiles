@@ -130,7 +130,13 @@ export function createRepo(db) {
       return out
     },
     updateCandidate: async (id, patch) => must(await db.from('meta_candidates').update(patch).eq('id', id).select().single()),
-    getSourceItem: async (id) => must(await db.from('meta_source_items').select('id,connection_id,source,external_id,media,content_hash').eq('id', id).maybeSingle()),
+    getSourceItem: async (id) => must(await db.from('meta_source_items').select('id,connection_id,source,external_id,media,content_hash,permalink,marketplace_url,structure_override,relevance,relevance_override').eq('id', id).maybeSingle()),
+    // V7-M5b
+    activeCandidateCount: async (itemId) => {
+      const { count, error } = await db.from('meta_candidates').select('id', { count: 'exact', head: true }).eq('source_item_id', itemId).or('status.neq.discarded,discard_reason.eq.duplicate')
+      if (error) throw new Error(error.message)
+      return count || 0
+    },
     maxOrdinal: async (itemId) => {
       const rows = must(await db.from('meta_candidates').select('ordinal').eq('source_item_id', itemId).order('ordinal', { ascending: false }).limit(1))
       return rows?.[0]?.ordinal || 0
@@ -149,10 +155,12 @@ export function createRepo(db) {
       return must(await db.from('meta_images').select('*').eq('sha256', link.sha256).maybeSingle())
     },
     getImage: async (sha) => must(await db.from('meta_images').select('*').eq('sha256', sha).maybeSingle()),
+    // true = subido; false = ya hay un archivo con ese nombre (V7-M5b: el nombre es el del producto, se prueba otro)
     uploadImage: async (path, buf, mime) => {
       const { error } = await db.storage.from(BUCKET).upload(path, buf, { contentType: mime, upsert: false, cacheControl: '31536000' })
-      // Si el archivo ya está (misma foto subida antes o en paralelo), sirve tal cual: el nombre es su SHA-256
-      if (error && !/exist|duplicate|409/i.test(`${error.message} ${error.statusCode || ''}`)) throw new Error(`Storage: ${error.message}`)
+      if (!error) return true
+      if (/exist|duplicate|409/i.test(`${error.message} ${error.statusCode || ''}`)) return false
+      throw new Error(`Storage: ${error.message}`)
     },
     publicUrl: (path) => db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl,
     insertImage: async (row) => {

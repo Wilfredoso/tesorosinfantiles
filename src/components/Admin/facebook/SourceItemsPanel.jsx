@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2, PackageSearch, Ban, Check, Wand2, CheckCircle2, ListChecks } from 'lucide-react'
+import { Search, RefreshCw, Play, CircleStop, ExternalLink, ImageOff, ChevronDown, AlertTriangle, Images, Loader2, PackageSearch, Ban, Check, Wand2, CheckCircle2, ListChecks, Copy } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
 import { metaFetch, metaCandidates, metaImport } from '../../../lib/metaApi.js'
 import {
   latestRun, listSourceItems, runFetchLoop, ITEM_FILTERS, SOURCE_TEXT,
   candidatesFor, detectionStats, relevanceStats, runDetectLoop, RELEVANCE_FILTERS, DETECTED_FILTERS,
-  STRUCTURE_OPTIONS, CONFIRMED_FILTERS, loadCategories, catalogLinks, loadDuplicateIndex, duplicateInfo,
-  MARKETPLACE_FILTERS, runCatalogPhotosLoop,
+  STRUCTURE_OPTIONS, CONFIRMED_FILTERS, loadCategories, loadDuplicateIndex, duplicateInfo,
+  MARKETPLACE_FILTERS, runCatalogPhotosLoop, fichaLinks, loadRelatedLinks, loadDuplicateTargets, dupDiscardedCount,
 } from '../../../lib/metaSources.js'
 import { CALL_ERRORS, fmt } from './ConnectionPanel.jsx'
 import CandidateList from './CandidateList.jsx'
@@ -72,7 +73,7 @@ function Thumb({ media }) {
 }
 
 // V7-M5 — Enlace de Marketplace agregado a mano (Meta no lo entrega por la API)
-function MarketplaceLink({ item, onSaved }) {
+export function MarketplaceLink({ item, onSaved }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(item.marketplace_url || '')
   const [busy, setBusy] = useState(false)
@@ -134,7 +135,7 @@ function MarketplaceLink({ item, onSaved }) {
 }
 
 // V7-M4 — «¿Cuántos productos tiene esta publicación?» Confirmación manual que gana a la detección automática
-function StructureControl({ item, onStructure }) {
+export function StructureControl({ item, onStructure }) {
   const detected = item.candidate_count > 1 ? 'multi' : item.candidate_count === 1 ? 'single' : 'none'
   const current = item.structure_override || detected
   const confirmed = !!item.structure_override
@@ -170,9 +171,11 @@ function StructureControl({ item, onStructure }) {
   )
 }
 
-function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload }) {
-  const [open, setOpen] = useState(false)
+// V7-M5b: también se usa en «Posibles duplicados». related = enlaces que vienen de fichas descartadas como duplicado.
+export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
+  const links = fichaLinks(item, related).filter((l) => !(source === 'post' && l.href === item.permalink))
   const others = (item.media || []).length - photos.length
   const isNew = since && item.first_seen >= since
   const isChanged = since && !isNew && item.last_changed >= since
@@ -193,6 +196,11 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
               <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${item.candidate_count > 1 ? 'bg-navy-500 text-white' : item.candidate_count === 1 ? 'bg-ink/10 text-ink/80' : 'bg-ink/5 text-ink/50'}`} data-testid="fb-item-count">
                 <PackageSearch size={12} aria-hidden="true" />
                 {item.candidate_count === 0 ? 'Sin productos' : item.candidate_count === 1 ? '1 producto' : `${item.candidate_count} productos`}
+              </span>
+            )}
+            {item.dup_discarded_count > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-ink/10 px-2 py-0.5 font-semibold text-ink/70" data-testid="fb-item-dupcount">
+                <Copy size={12} aria-hidden="true" /> {item.dup_discarded_count} descartado{item.dup_discarded_count === 1 ? '' : 's'} por duplicado
               </span>
             )}
             {source === 'catalog' && item.relevance_reason && (
@@ -236,11 +244,12 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
                 <ExternalLink size={14} aria-hidden="true" /> Ver en Facebook
               </a>
             )}
-            {source === 'catalog' && !catalogLinks(item).length && (
-              <span className="text-xs text-ink/45" title="Meta no entrega por la API el enlace a la publicación del producto">Sin enlace a la publicación</span>
+            {source === 'catalog' && !links.some((l) => l.label === 'Ver publicación') && (
+              <span className="text-xs text-ink/45" title="Meta no entrega por la API el enlace a la publicación del producto. Aparece si descartas por duplicado la publicación de este mismo producto.">
+                Sin enlace a la publicación
+              </span>
             )}
-            {source === 'catalog' &&
-              catalogLinks(item).map((l) => (
+            {links.map((l) => (
                 <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink" data-testid="fb-catalog-link">
                   <ExternalLink size={14} aria-hidden="true" /> {l.label}
                 </a>
@@ -248,7 +257,7 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
           </div>
         </div>
       </div>
-      {source === 'catalog' && <MarketplaceLink item={item} onSaved={onReload} />}
+      {onReload && <MarketplaceLink item={item} onSaved={onReload} />}
       {source === 'post' && onStructure && item.candidate_count != null && (
         <StructureControl item={item} onStructure={onStructure} />
       )}
@@ -277,6 +286,8 @@ function ItemRow({ item, source, since, candidates, onOverride, onStructure, onE
               onDiscard={onDiscard}
               onAdd={onAdd && source === 'post' ? () => onAdd(item) : null}
               duplicates={duplicates}
+              dupTargets={dupTargets}
+              onShowDuplicates={onShowDuplicates}
               unassigned={(item.media || []).filter((m) => m.type === 'photo' && m.id && !(candidates || []).some((c) => c.photo_ids?.includes(m.id))).map((m) => m.id)}
             />
           )}
@@ -316,6 +327,11 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const [dupIndex, setDupIndex] = useState(null)
   const [marketplace, setMarketplace] = useState('all') // V7-M5
   const [photosRun, setPhotosRun] = useState(null) // { running, ...totales }
+  const [dup, setDup] = useState('all') // V7-M5b: 'discarded' = «Descartados por duplicado»
+  const [dupCount, setDupCount] = useState(0)
+  const [related, setRelated] = useState(new Map())
+  const [dupTargets, setDupTargets] = useState(new Map())
+  const navigate = useNavigate()
 
   const catalogMissing = isCatalog && !status.catalogConfigured
   const since = run?.startedAt || null
@@ -332,6 +348,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const loadStats = useCallback(async () => {
     try {
       setStats(await detectionStats(source))
+      setDupCount(await dupDiscardedCount(source).catch(() => 0))
       if (isCatalog) setRelStats(await relevanceStats())
     } catch (e) {
       console.error(e) // sin la migración 022 no hay estadísticas; la lista sigue funcionando
@@ -342,9 +359,14 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const loadList = useCallback(async () => {
     setListError(null)
     try {
-      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog ? relevance : null, detected: isCatalog ? 'any' : detected, confirmed: isCatalog ? 'all' : confirmed, marketplace: isCatalog ? marketplace : 'all' })
+      const byDup = dup === 'discarded'
+      const res = await listSourceItems({ source, filter, q: query, page, since, relevance: isCatalog && !byDup ? relevance : null, detected: isCatalog || byDup ? 'any' : detected, confirmed: isCatalog || byDup ? 'all' : confirmed, marketplace, dup })
       setList(res)
-      setCands(await candidatesFor(res.rows.map((r) => r.id)).catch(() => new Map()))
+      const cmap = await candidatesFor(res.rows.map((r) => r.id)).catch(() => new Map())
+      setCands(cmap)
+      const all = [...cmap.values()].flat()
+      setRelated(await loadRelatedLinks(all.map((c) => c.id)).catch(() => new Map()))
+      setDupTargets(await loadDuplicateTargets(all.map((c) => c.duplicate_of)).catch(() => new Map()))
     } catch (e) {
       console.error(e)
       const msg = e?.message || ''
@@ -356,7 +378,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
             : 'No se pudo cargar la lista.',
       )
     }
-  }, [source, filter, query, page, since, relevance, detected, confirmed, marketplace, isCatalog])
+  }, [source, filter, query, page, since, relevance, detected, confirmed, marketplace, dup, isCatalog])
 
   useEffect(() => {
     loadRun()
@@ -542,6 +564,13 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const onEdit = (candidate, item) => setEditing({ candidate, item })
   const onDiscard = async (c, discard) => {
     try {
+      if (!discard && c.discard_reason === 'duplicate') {
+        await metaCandidates({ action: 'duplicate-restore', id: c.id })
+        await refreshAll()
+        loadDupes()
+        toast.success('Ficha restaurada: vuelve a «Posibles duplicados».')
+        return
+      }
       await metaCandidates({ action: 'candidate-discard', ids: [c.id], discarded: discard })
       await refreshAll()
       loadDupes()
@@ -563,6 +592,19 @@ export default function SourceItemsPanel({ source, status, connected }) {
     }
   }
   const duplicates = useCallback((c) => duplicateInfo(dupIndex, c), [dupIndex])
+  const onShowDuplicates = (c) => navigate(`/admin/facebook?tab=duplicados&q=${encodeURIComponent(c.name || '')}`)
+  // Ficha a sumar por fila: enlaces de las fichas descartadas como duplicado de alguna de sus fichas
+  const relatedFor = (itemId) => {
+    const out = { posts: [], marketplace: [] }
+    for (const c of cands.get(itemId) || []) {
+      const r = related.get(c.id)
+      if (r) {
+        out.posts.push(...r.posts)
+        out.marketplace.push(...r.marketplace)
+      }
+    }
+    return out
+  }
 
   // V7-M5 — «Actualizar fotos de los relacionados» (punto 4): se vuelven a pedir TODAS las fotos de cada producto
   // relacionado y se quitan las rotas. No copia nada al Storage.
@@ -713,7 +755,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
           <h2 id={`fb-list-${source}`} className="sr-only">
             {text.title} leídas
           </h2>
-          {isCatalog && (
+          {isCatalog && dup !== 'discarded' && (
             <div className="flex flex-wrap gap-1 rounded-full bg-ink/5 p-1 sm:w-fit" role="group" aria-label="Filtrar por relación con la tienda" data-testid="fb-relevance">
               {RELEVANCE_FILTERS.map((f) => (
                 <button
@@ -732,7 +774,30 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ))}
             </div>
           )}
-          {isCatalog && (
+          <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Descartados por duplicado" data-testid="fb-dup-filter">
+            <span className="text-ink/50">Duplicados:</span>
+            {[
+              { id: 'all', label: isCatalog ? 'Según el filtro de arriba' : 'Todas' },
+              { id: 'discarded', label: `Descartados por duplicado (${dupCount})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={dup === f.id}
+                onClick={() => {
+                  setDup(f.id)
+                  setPage(1)
+                }}
+                className={`rounded-full px-3 py-1 font-semibold transition ${dup === f.id ? 'bg-navy-500 text-white' : 'bg-ink/5 text-ink/60 hover:text-ink'}`}
+              >
+                {f.label}
+              </button>
+            ))}
+            <button type="button" onClick={() => navigate('/admin/facebook?tab=duplicados')} className="ml-1 inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline" data-testid="fb-go-dups">
+              <Copy size={12} aria-hidden="true" /> Ver posibles duplicados
+            </button>
+          </div>
+          {dup !== 'discarded' && (
             <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filtrar por Marketplace" data-testid="fb-mk-filter">
               <span className="text-ink/50">Marketplace:</span>
               {MARKETPLACE_FILTERS.map((f) => (
@@ -749,7 +814,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
                   {f.label}
                 </button>
               ))}
-              <span className="text-ink/40">Meta no indica cuáles están en Marketplace: agrega el enlace a mano en cada producto.</span>
+              <span className="text-ink/40">Meta no indica cuáles están en Marketplace: agrega el enlace a mano en cada {isCatalog ? 'producto' : 'publicación'}.</span>
             </div>
           )}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -775,7 +840,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ))}
             </div>
           </div>
-          {!isCatalog && (
+          {!isCatalog && dup !== 'discarded' && (
             <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filtrar por productos detectados" data-testid="fb-detected-filter">
               <span className="text-ink/50">Productos detectados:</span>
               {DETECTED_FILTERS.map((f) => (
@@ -794,7 +859,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
               ))}
             </div>
           )}
-          {!isCatalog && (
+          {!isCatalog && dup !== 'discarded' && (
             <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Filtrar por confirmación" data-testid="fb-confirmed-filter">
               <span className="text-ink/50">Confirmación:</span>
               {CONFIRMED_FILTERS.map((f) => (
@@ -834,12 +899,12 @@ export default function SourceItemsPanel({ source, status, connected }) {
                 <p className="text-sm text-ink/60" data-testid="fb-count">
                   {list.count} {list.count === 1 ? text.one : text.many}
                 </p>
-                {isCatalog && list.count > 0 && relevance !== 'excluded' && (
+                {isCatalog && dup !== 'discarded' && list.count > 0 && relevance !== 'excluded' && (
                   <button type="button" className="btn-secondary px-3 py-1.5 text-xs text-coral-700" disabled={bulkBusy || busy} onClick={() => bulkOverride('discard')} data-testid="fb-bulk-discard">
                     <Ban size={14} aria-hidden="true" /> Descartar los {list.count} de este filtro
                   </button>
                 )}
-                {isCatalog && list.count > 0 && relevance === 'review' && (
+                {isCatalog && dup !== 'discarded' && list.count > 0 && relevance === 'review' && (
                   <button type="button" className="btn-secondary px-3 py-1.5 text-xs text-[#2B7A5C]" disabled={bulkBusy || busy} onClick={() => bulkOverride('keep')} data-testid="fb-bulk-keep">
                     <Check size={14} aria-hidden="true" /> Mantener los {list.count}
                   </button>
@@ -853,7 +918,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
                 <ul className="space-y-3">
                   {list.rows.map((it) => (
                     <ItemRow
-                      key={it.id}
+                      key={`${it.id}-${dup}`}
                       item={it}
                       source={source}
                       since={since}
@@ -865,6 +930,10 @@ export default function SourceItemsPanel({ source, status, connected }) {
                       onAdd={onAdd}
                       duplicates={duplicates}
                       onReload={refreshAll}
+                      related={relatedFor(it.id)}
+                      dupTargets={dupTargets}
+                      onShowDuplicates={onShowDuplicates}
+                      defaultOpen={dup === 'discarded'}
                     />
                   ))}
                 </ul>

@@ -64,8 +64,11 @@ export function validateCandidateFields(input, { mediaIds = [], categoryIds = []
   if (price !== null && (!Number.isFinite(price) || price < 0 || price > 999999.99)) errors.price = 'Precio no válido'
   const category_id = f.category_id || null
   if (category_id && !categoryIds.includes(category_id)) errors.category_id = 'La categoría ya no existe'
-  const stock = num(f.stock) ?? 0
-  if (!Number.isInteger(stock) || stock < 0 || stock > 99999) errors.stock = 'El stock debe ser un número entero desde 0'
+  // V7-M5b (punto 2): el stock es obligatorio y admite 0
+  const stockEmpty = f.stock === '' || f.stock === null || f.stock === undefined || String(f.stock).trim() === ''
+  const stock = stockEmpty ? 0 : num(f.stock)
+  if (stockEmpty) errors.stock = 'El stock es obligatorio (puede ser 0)'
+  else if (!Number.isInteger(stock) || stock < 0 || stock > 99999) errors.stock = 'El stock debe ser un número entero desde 0'
   const dim = (v, key) => {
     const n = num(v)
     if (n === null) return null
@@ -114,6 +117,13 @@ export async function saveCandidate({ cfg, repo, user, id, fields, now = Date.no
   return repo.updateCandidate(id, { ...values, ...st, suggested_photo_ids: [], reviewed_at: iso(now), reviewed_by: user.email, updated_at: iso(now) })
 }
 
+// Estado al volver de «Descartada»: el de su revisión, o el que dicen sus datos
+export function restoredStatus(c) {
+  return c.reviewed_at && !c.issues?.some((i) => ['confirmar_estructura', 'conteo_no_coincide', 'precio_compartido', 'varios_precios', 'lista_no_encontrada'].includes(i))
+    ? reviewedStatus(c)
+    : { status: c.price == null || !c.category_id ? 'incomplete' : 'ready' }
+}
+
 export async function discardCandidates({ cfg, repo, user, ids, discarded = true, now = Date.now() }) {
   await activeConnection(repo, cfg)
   const list = (Array.isArray(ids) ? ids : []).filter(isUuid)
@@ -123,9 +133,10 @@ export async function discardCandidates({ cfg, repo, user, ids, discarded = true
   let changed = 0
   for (const c of rows) {
     if (c.status === 'imported' && c.product_id) continue
-    const st = discarded ? { status: 'discarded' } : c.reviewed_at && !c.issues?.some((i) => ['confirmar_estructura', 'conteo_no_coincide', 'precio_compartido', 'varios_precios', 'lista_no_encontrada'].includes(i)) ? reviewedStatus(c) : { status: c.price == null || !c.category_id ? 'incomplete' : 'ready' }
-    // Se marca como revisado para que «Volver a detectar» no lo vuelva a crear
-    await repo.updateCandidate(c.id, { ...st, reviewed_at: c.reviewed_at || iso(now), reviewed_by: c.reviewed_by || user.email, updated_at: iso(now) })
+    const st = discarded ? { status: 'discarded', selected: false } : restoredStatus(c)
+    // Se marca como revisado para que «Volver a detectar» no lo vuelva a crear. V7-M5b: un descarte o una
+    // restauración normal quitan la marca de «duplicado».
+    await repo.updateCandidate(c.id, { ...st, discard_reason: null, duplicate_of: null, reviewed_at: c.reviewed_at || iso(now), reviewed_by: c.reviewed_by || user.email, updated_at: iso(now) })
     changed++
   }
   return { changed }

@@ -53,7 +53,10 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    `024_v7_meta_import.sql` (V7 · M5) agrega la importación como borrador (RPC
    `meta_import_candidate`, `meta_images`, `meta_product_links`), la galería de fotos de la
    página y el enlace manual de Marketplace. Solo se copian al Storage las imágenes elegidas
-   de los productos importados (carpeta `products/meta/`).
+   de los productos importados (carpeta `products/meta/`). La
+   `025_v7_meta_duplicates.sql` (V7 · M5b) agrega el manejo de posibles duplicados («Descartar por
+   duplicado», «Confirmar para importar») y hace que la base de datos lleve la cuenta real de productos de
+   cada publicación (incluidos los agregados a mano).
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.

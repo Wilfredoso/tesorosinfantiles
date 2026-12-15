@@ -1,6 +1,6 @@
 import React from 'react'
 import { PackageSearch, Pencil, Ban, RotateCcw, Plus, CheckCircle2, Copy } from 'lucide-react'
-import { CANDIDATE_STATUS, ISSUE_LABELS } from '../../../lib/metaSources.js'
+import { CANDIDATE_STATUS, ISSUE_LABELS, SOURCE_LABEL } from '../../../lib/metaSources.js'
 import SafeImg from './SafeImg.jsx'
 
 // V7-M3 — Productos detectados en una publicación (o producto del catálogo).
@@ -27,7 +27,8 @@ function PhotoStrip({ ids, media, label }) {
   )
 }
 
-export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates }) {
+// V7-M5b — «Posible duplicado» abre la pestaña de duplicados; «Descartada por duplicado de …» con Restaurar.
+export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates, dupTargets, onShowDuplicates }) {
   if (!candidates) return null
   const addButton = onAdd && (
     <button type="button" onClick={onAdd} className="inline-flex items-center gap-1 text-sm font-semibold text-coral-700 hover:underline" data-testid="fb-candidate-add">
@@ -43,16 +44,22 @@ export default function CandidateList({ candidates, media, unassigned = [], onEd
         {addButton}
       </div>
     )
+  const activeCount = candidates.filter((c) => c.status !== 'discarded').length
+  const dupCount = candidates.filter((c) => c.status === 'discarded' && c.discard_reason === 'duplicate').length
+  const discardedCount = candidates.length - activeCount - dupCount
   return (
     <div className="space-y-3" data-testid="fb-candidates">
       <h3 className="flex items-center gap-2 text-sm font-semibold">
-        <PackageSearch size={16} aria-hidden="true" /> {candidates.length === 1 ? '1 producto detectado' : `${candidates.length} productos detectados`}
+        <PackageSearch size={16} aria-hidden="true" /> {activeCount === 1 ? '1 producto para revisar' : `${activeCount} productos para revisar`}
+        {dupCount > 0 && <span className="text-xs font-normal text-ink/50">(+ {dupCount} descartado{dupCount === 1 ? '' : 's'} por duplicado)</span>}
+        {discardedCount > 0 && <span className="text-xs font-normal text-ink/50">(+ {discardedCount} descartado{discardedCount === 1 ? '' : 's'})</span>}
         {candidates[0]?.kind === 'set' && <span className="rounded-full bg-ink/5 px-2 py-0.5 text-xs font-normal">colección que no se vende por separado</span>}
       </h3>
       <ul className="grid gap-3 lg:grid-cols-2">
         {candidates.map((c) => {
-          const st = CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
+          const st = c.status === 'discarded' && c.discard_reason === 'duplicate' ? { label: 'Descartada por duplicado', cls: 'bg-ink/10 text-ink/60' } : CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
           const dup = duplicates?.(c)
+          const target = c.duplicate_of ? dupTargets?.get(c.duplicate_of) : null
           return (
             <li key={c.id} className={`space-y-2 rounded-2xl border bg-white p-3 ${c.status === 'discarded' ? 'border-ink/5 opacity-60' : 'border-ink/10'}`} data-testid="fb-candidate">
               <div className="flex items-start justify-between gap-2">
@@ -97,8 +104,24 @@ export default function CandidateList({ candidates, media, unassigned = [], onEd
                 </p>
               )}
               {dup && (
-                <p className="flex items-center gap-1 text-[11px] font-semibold text-coral-700" data-testid="fb-duplicate">
+                <p className="flex flex-wrap items-center gap-1 text-[11px] font-semibold text-coral-700" data-testid="fb-duplicate">
                   <Copy size={12} aria-hidden="true" /> Posible duplicado: {[dup.inStore && 'ya existe en la tienda', dup.otherCandidates && `se repite en ${dup.otherCandidates} ficha(s) más`].filter(Boolean).join(' · ')}
+                  {onShowDuplicates && dup.otherCandidates > 0 && (
+                    <button type="button" onClick={() => onShowDuplicates(c)} className="ml-1 underline hover:text-coral-500" data-testid="fb-show-dups">
+                      Ver y decidir
+                    </button>
+                  )}
+                </p>
+              )}
+              {c.status === 'discarded' && c.discard_reason === 'duplicate' && (
+                <p className="text-[11px] text-ink/60" data-testid="fb-dup-of">
+                  {target ? (
+                    <>
+                      Duplicado de «{target.name || 'Sin nombre'}» · {target.source === 'catalog' ? 'producto del Catálogo' : 'ficha de Publicaciones'}
+                    </>
+                  ) : (
+                    'Descartada por duplicado'
+                  )}
                 </p>
               )}
               {c.issues?.length > 0 && (

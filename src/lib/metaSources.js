@@ -3,7 +3,7 @@ import { supabase } from './supabase.js'
 
 export const ITEMS_PAGE_SIZE = 20
 // = DETECTOR_VERSION de netlify/lib/meta/detect.mjs (lo detectado con una versión anterior cuenta como pendiente)
-export const DETECTOR_VERSION = 3
+export const DETECTOR_VERSION = 4
 export const SOURCE_TEXT = {
   post: { title: 'Publicaciones', one: 'publicación', many: 'publicaciones', action: 'Buscar publicaciones' },
   catalog: { title: 'Catálogo', one: 'producto del catálogo', many: 'productos del catálogo', action: 'Leer catálogo' },
@@ -46,16 +46,17 @@ export async function latestRun(source, client = supabase) {
 // «%», «_» y «\» se buscan literalmente
 export const likePattern = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 
-export async function listSourceItems({ source, filter = 'all', q = '', page = 1, since = null, relevance = null, detected = 'any', confirmed = 'all', marketplace = 'all', pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
+export async function listSourceItems({ source, filter = 'all', q = '', page = 1, since = null, relevance = null, detected = 'any', confirmed = 'all', marketplace = 'all', dup = 'all', pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
   let query = client
     .from('meta_source_items')
-    .select('id,external_id,permalink,message,created_time,media,extra,status,first_seen,last_changed,candidate_count,relevance,relevance_reason,relevance_override,structure_override,structure_confirmed_by,structure_confirmed_at,marketplace_url', { count: 'exact' })
+    .select('id,external_id,permalink,message,created_time,media,extra,status,first_seen,last_changed,candidate_count,relevance,relevance_reason,relevance_override,structure_override,structure_confirmed_by,structure_confirmed_at,marketplace_url,dup_discarded_count', { count: 'exact' })
     .eq('source', source)
   // V7-M3: catálogo por relevancia; publicaciones por cantidad de productos detectados
   if (relevance && relevance !== 'all') query = query.eq('relevance', relevance)
-  if (detected === '0') query = query.eq('candidate_count', 0)
-  else if (detected === '1') query = query.eq('candidate_count', 1)
-  else if (detected === 'many') query = query.gt('candidate_count', 1)
+  // V7-M5b (punto 4): la estructura confirmada a mano manda sobre lo detectado
+  if (DETECTED_OR[detected]) query = query.or(DETECTED_OR[detected])
+  // V7-M5b (punto 1): publicaciones / productos con fichas descartadas por duplicado
+  if (dup === 'discarded') query = query.gt('dup_discarded_count', 0)
   // V7-M4: estructura confirmada a mano
   if (confirmed === 'pending') query = query.is('structure_override', null)
   else if (confirmed === 'confirmed') query = query.not('structure_override', 'is', null)
@@ -124,6 +125,14 @@ export const RELEVANCE_FILTERS = [
   { id: 'excluded', label: 'Descartados' },
 ]
 
+// «Un producto», «Varios productos», «Sin productos»: lo confirmado a mano o, si no se confirmó, lo detectado
+export const DETECTED_OR = {
+  many: 'structure_override.eq.multi,and(structure_override.is.null,candidate_count.gt.1)',
+  1: 'structure_override.eq.single,and(structure_override.is.null,candidate_count.eq.1)',
+  0: 'structure_override.eq.none,and(structure_override.is.null,candidate_count.eq.0)',
+}
+export const structureOf = (item) => item?.structure_override || (item?.candidate_count > 1 ? 'multi' : item?.candidate_count === 1 ? 'single' : 'none')
+
 export const DETECTED_FILTERS = [
   { id: 'any', label: 'Todas' },
   { id: 'many', label: 'Varios productos' },
@@ -131,12 +140,14 @@ export const DETECTED_FILTERS = [
   { id: '0', label: 'Sin productos' },
 ]
 
+const CANDIDATE_FIELDS = 'id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin'
+
 export async function candidatesFor(itemIds, client = supabase) {
   const map = new Map()
   if (!itemIds.length) return map
   const { data, error } = await client
     .from('meta_candidates')
-    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin')
+    .select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at`)
     .in('source_item_id', itemIds)
     .order('ordinal', { ascending: true })
   if (error) throw error
@@ -159,11 +170,16 @@ export async function detectionStats(source, client = supabase) {
     headCount(cands().eq('status', 'ready')),
     headCount(cands().eq('status', 'incomplete')),
     headCount(cands().eq('status', 'ambiguous')),
-    headCount(items().eq('candidate_count', 0)),
-    headCount(items().gt('candidate_count', 1)),
+    headCount(items().or(DETECTED_OR[0])),
+    headCount(items().or(DETECTED_OR.many)),
     source === 'post' ? headCount(items().is('structure_override', null).not('candidate_count', 'is', null)) : 0,
   ])
   return { pending, candidates, ready, incomplete, ambiguous, none, many, unconfirmed }
+}
+
+// V7-M5b: publicaciones / productos con fichas descartadas por duplicado
+export async function dupDiscardedCount(source, client = supabase) {
+  return headCount(client.from('meta_source_items').select('id', { count: 'exact', head: true }).eq('source', source).gt('dup_discarded_count', 0))
 }
 
 export async function relevanceStats(client = supabase) {
@@ -220,7 +236,7 @@ export async function loadCategories(client = supabase) {
 export async function listCandidates({ status = 'incomplete', source = 'all', reviewed = 'all', q = '', page = 1, pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
   let query = client
     .from('meta_candidates')
-    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error', { count: 'exact' })
+    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error,discard_reason,duplicate_of,duplicate_resolved_at', { count: 'exact' })
     .eq('status', status)
   if (source !== 'all') query = query.eq('source', source)
   if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
@@ -234,7 +250,7 @@ export async function listCandidates({ status = 'incomplete', source = 'all', re
   const ids = [...new Set(rows.map((r) => r.source_item_id))]
   const items = new Map()
   if (ids.length) {
-    const { data: its, error: e2 } = await client.from('meta_source_items').select('id,source,external_id,message,permalink,media,extra,created_time').in('id', ids)
+    const { data: its, error: e2 } = await client.from('meta_source_items').select('id,source,external_id,message,permalink,media,extra,created_time,first_seen,marketplace_url').in('id', ids)
     if (e2) throw e2
     ;(its || []).forEach((i) => items.set(i.id, i))
   }
@@ -276,11 +292,207 @@ export async function loadDuplicateIndex(client = supabase) {
 }
 
 export function duplicateInfo(index, cand) {
+  if (!cand || cand.status === 'discarded' || cand.duplicate_resolved_at) return null // ya decidido (V7-M5b)
   const e = index?.get(nameKey(cand?.name))
   if (!e) return null
   const others = e.candidates.filter((c) => c.id !== cand.id && c.source_item_id !== cand.source_item_id)
   if (!others.length && !e.products.length) return null
-  return { otherCandidates: others.length, inStore: e.products.length > 0 }
+  return { otherCandidates: others.length, inStore: e.products.length > 0, key: nameKey(cand.name), name: cand.name }
+}
+
+// ---------------------------------------------------------------------------
+// V7-M5b — Posibles duplicados (punto 1): fichas con el mismo nombre en distintas publicaciones o en el catálogo
+// ---------------------------------------------------------------------------
+export const DUP_STATES = [
+  { id: 'pending', label: 'Por decidir' },
+  { id: 'done', label: 'Resueltos' },
+]
+export const DUP_SCOPES = [
+  { id: 'all', label: 'Todos' },
+  { id: 'mixed', label: 'Entre publicaciones y catálogo' },
+  { id: 'post', label: 'Solo publicaciones' },
+  { id: 'catalog', label: 'Solo catálogo' },
+]
+export const DUP_PAGE_SIZE = 6
+export const SOURCE_LABEL = { post: 'Publicación', catalog: 'Catálogo' }
+
+const DUP_LIGHT = 'id,name,source,source_item_id,status,discard_reason,duplicate_of,duplicate_resolved_at'
+
+// Arma los grupos a partir de filas livianas (función pura: se prueba sin base de datos)
+export function groupDuplicates(rows, { scope = 'all', state = 'pending', q = '' } = {}) {
+  const byKey = new Map()
+  for (const r of rows || []) {
+    if (r.status === 'discarded' && r.discard_reason !== 'duplicate') continue
+    const k = nameKey(r.name)
+    if (k.length < 4) continue
+    byKey.set(k, [...(byKey.get(k) || []), r])
+  }
+  const qk = nameKey(q)
+  const groups = []
+  for (const [key, members] of byKey) {
+    if (new Set(members.map((m) => m.source_item_id)).size < 2) continue // mismo nombre dentro de la misma publicación: no es duplicado
+    const active = members.filter((m) => m.status !== 'discarded')
+    const pending = active.length >= 2 && active.some((m) => !m.duplicate_resolved_at && m.status !== 'imported')
+    if (!pending && !members.some((m) => m.discard_reason === 'duplicate' || m.duplicate_resolved_at)) continue // nunca se decidió y ya no hay dos
+    if ((state === 'pending') !== pending) continue
+    const sources = new Set(members.map((m) => m.source))
+    if (scope === 'mixed' && !(sources.has('post') && sources.has('catalog'))) continue
+    if ((scope === 'post' || scope === 'catalog') && (sources.size !== 1 || !sources.has(scope))) continue
+    if (qk && !key.includes(qk)) continue
+    groups.push({ key, members, sources: [...sources] })
+  }
+  groups.sort((a, b) => a.key.localeCompare(b.key))
+  return groups
+}
+
+// Qué tan completa está cada ficha: fotos, datos del formulario y fecha (para elegir cuál importar)
+export const SCORE_FIELDS = [
+  ['price', 'precio'],
+  ['category_id', 'categoría'],
+  ['description', 'descripción'],
+  ['dimensions', 'dimensiones'],
+  ['age_groups', 'grupo etario'],
+]
+export function fichaScore(c, item) {
+  const photos = c?.photo_ids?.length || c?.suggested_photo_ids?.length || (item?.media || []).filter((m) => m.type === 'photo').length || 0
+  const has = {
+    price: c?.price != null,
+    category_id: !!c?.category_id,
+    description: !!String(c?.description || '').trim(),
+    dimensions: c?.width_cm != null && c?.length_cm != null,
+    age_groups: (c?.age_groups || []).length > 0,
+  }
+  const filled = SCORE_FIELDS.filter(([k]) => has[k]).length
+  const date = item?.source === 'post' ? item?.created_time || item?.first_seen : item?.first_seen || null
+  return { photos, filled, total: SCORE_FIELDS.length, missing: SCORE_FIELDS.filter(([k]) => !has[k]).map(([, l]) => l), date, reviewed: !!c?.reviewed_at }
+}
+// La recomendada: más datos, luego más fotos, luego revisada, luego la más reciente
+export function recommendFicha(members) {
+  const cand = members.filter((m) => m.c.status !== 'discarded')
+  if (!cand.length) return null
+  return [...cand].sort(
+    (a, b) =>
+      b.score.filled - a.score.filled ||
+      b.score.photos - a.score.photos ||
+      Number(b.score.reviewed) - Number(a.score.reviewed) ||
+      String(b.score.date || '').localeCompare(String(a.score.date || '')),
+  )[0].c.id
+}
+
+async function allLight(client) {
+  const out = []
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await client.from('meta_candidates').select(DUP_LIGHT).order('id').range(from, from + 999)
+    if (error) throw error
+    out.push(...(data || []))
+    if (!data || data.length < 1000) break
+  }
+  return out
+}
+
+const ITEM_FIELDS_DUP = 'id,source,external_id,permalink,message,created_time,first_seen,last_changed,media,extra,status,candidate_count,relevance,relevance_reason,relevance_override,structure_override,structure_confirmed_by,structure_confirmed_at,marketplace_url,dup_discarded_count'
+
+export async function loadDuplicateGroups({ scope = 'all', state = 'pending', q = '', page = 1, pageSize = DUP_PAGE_SIZE } = {}, client = supabase) {
+  const light = await allLight(client)
+  const all = groupDuplicates(light, { scope, state: 'pending' })
+  const done = groupDuplicates(light, { scope, state: 'done' })
+  const list = groupDuplicates(light, { scope, state, q })
+  const pages = Math.max(1, Math.ceil(list.length / pageSize))
+  const slice = list.slice((Math.max(1, page) - 1) * pageSize, Math.max(1, page) * pageSize)
+  const ids = slice.flatMap((g) => g.members.map((m) => m.id))
+  const cands = new Map()
+  const items = new Map()
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await client.from('meta_candidates').select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id`).in('id', ids.slice(i, i + 100))
+    if (error) throw error
+    ;(data || []).forEach((c) => cands.set(c.id, c))
+  }
+  const itemIds = [...new Set([...cands.values()].map((c) => c.source_item_id))]
+  for (let i = 0; i < itemIds.length; i += 100) {
+    const { data, error } = await client.from('meta_source_items').select(ITEM_FIELDS_DUP).in('id', itemIds.slice(i, i + 100))
+    if (error) throw error
+    ;(data || []).forEach((it) => items.set(it.id, it))
+  }
+  // ¿Ya hay un producto con ese nombre en la tienda?
+  const inStore = new Set()
+  if (slice.length) {
+    const { data: prods, error } = await client.from('products').select('name')
+    if (error) throw error
+    ;(prods || []).forEach((p) => inStore.add(nameKey(p.name)))
+  }
+  const groups = slice.map((g) => {
+    const members = g.members
+      .map((m) => cands.get(m.id))
+      .filter(Boolean)
+      .map((c) => ({ c, item: items.get(c.source_item_id) || null, score: fichaScore(c, items.get(c.source_item_id)) }))
+    const recommended = recommendFicha(members)
+    members.sort((a, b) => Number(b.c.id === recommended) - Number(a.c.id === recommended) || Number(a.c.status === 'discarded') - Number(b.c.status === 'discarded'))
+    return { key: g.key, name: members[0]?.c.name || g.key, sources: g.sources, members, recommended, inStore: inStore.has(g.key) }
+  })
+  return { groups, count: list.length, pages, totals: { pending: all.length, done: done.length } }
+}
+
+// Ficha a la que apunta «Descartar por duplicado»: la confirmada del grupo, o la recomendada
+export function keepTargetFor(group, candId) {
+  const others = group.members.filter((m) => m.c.id !== candId && m.c.status !== 'discarded' && m.item?.id !== group.members.find((x) => x.c.id === candId)?.item?.id)
+  return (others.find((m) => m.c.duplicate_resolved_at) || others.find((m) => m.c.id === group.recommended) || others[0])?.c.id || null
+}
+
+// Enlaces de una ficha (puntos 1, 6 y 7): su publicación, su Marketplace y los de las fichas descartadas como
+// duplicado de ella (si se eligió el producto del catálogo, se toma «Ver publicación» de la publicación descartada).
+export async function loadRelatedLinks(candIds, client = supabase) {
+  const map = new Map()
+  const ids = [...new Set((candIds || []).filter(Boolean))]
+  if (!ids.length) return map
+  const dups = []
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await client.from('meta_candidates').select('id,duplicate_of,source_item_id,source').in('duplicate_of', ids.slice(i, i + 100))
+    if (error) throw error
+    dups.push(...(data || []))
+  }
+  const itemIds = [...new Set(dups.map((d) => d.source_item_id))]
+  const items = new Map()
+  for (let i = 0; i < itemIds.length; i += 100) {
+    const { data, error } = await client.from('meta_source_items').select('id,source,permalink,marketplace_url').in('id', itemIds.slice(i, i + 100))
+    if (error) throw error
+    ;(data || []).forEach((it) => items.set(it.id, it))
+  }
+  for (const d of dups) {
+    const it = items.get(d.source_item_id)
+    if (!it) continue
+    const e = map.get(d.duplicate_of) || { posts: [], marketplace: [] }
+    if (it.source === 'post' && it.permalink && !e.posts.includes(it.permalink)) e.posts.push(it.permalink)
+    if (it.marketplace_url && !e.marketplace.includes(it.marketplace_url)) e.marketplace.push(it.marketplace_url)
+    map.set(d.duplicate_of, e)
+  }
+  return map
+}
+
+export async function loadDuplicateTargets(ids, client = supabase) {
+  const map = new Map()
+  const list = [...new Set((ids || []).filter(Boolean))]
+  for (let i = 0; i < list.length; i += 100) {
+    const { data, error } = await client.from('meta_candidates').select('id,name,source').in('id', list.slice(i, i + 100))
+    if (error) throw error
+    ;(data || []).forEach((c) => map.set(c.id, c))
+  }
+  return map
+}
+
+const isFacebook = (u) => /^https?:\/\/([a-z0-9-]+\.)?facebook\.com(\/|$)/i.test(u || '')
+export function fichaLinks(item, related = null) {
+  const links = []
+  const seen = new Set()
+  const add = (href, label) => {
+    if (!href || seen.has(href)) return
+    seen.add(href)
+    links.push({ href, label })
+  }
+  if (item?.source === 'post') add(item.permalink, 'Ver publicación')
+  ;(related?.posts || []).forEach((u) => add(u, 'Ver publicación'))
+  add(item?.marketplace_url || related?.marketplace?.[0], 'Ver en Marketplace')
+  if (item?.source === 'catalog' && /^https?:\/\//.test(item?.permalink || '') && !isFacebook(item.permalink)) add(item.permalink, 'Enlace del catálogo')
+  return links
 }
 
 // Enlaces de un producto del catálogo (V7-M5, puntos 5 y 6). Probado por la propietaria: ni la ficha de

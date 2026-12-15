@@ -1,23 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Facebook, RefreshCw, Plug, Newspaper, ShoppingBag, ClipboardCheck } from 'lucide-react'
+import { Facebook, RefreshCw, Plug, Newspaper, ShoppingBag, ClipboardCheck, Copy } from 'lucide-react'
 import Spinner from '../../components/UI/Spinner.jsx'
 import ConnectionPanel, { CALL_ERRORS } from '../../components/Admin/facebook/ConnectionPanel.jsx'
 import SourceItemsPanel from '../../components/Admin/facebook/SourceItemsPanel.jsx'
 import ReviewPanel from '../../components/Admin/facebook/ReviewPanel.jsx'
+import DuplicatesPanel from '../../components/Admin/facebook/DuplicatesPanel.jsx'
 import { getMetaStatus, metaResultMessage, connectionView } from '../../lib/metaApi.js'
 
 // V7 — Panel → «Facebook». El navegador nunca recibe tokens: todo pasa por las funciones de Netlify.
 //   M1: pestaña «Conexión» (OAuth oficial, estado, desconectar).
 //   M2: pestañas «Publicaciones» y «Catálogo»: leer lo que hay en Facebook y revisarlo (sin crear productos).
 //   M3: detección de productos y filtro del catálogo.  M4: pestaña «Revisión» y confirmación por publicación.
-// La importación llega en M5.
+//   M5: importación como borrador.  M5b: pestaña «Posibles duplicados».
 
 const TABS = [
   { id: 'conexion', label: 'Conexión', icon: Plug },
   { id: 'publicaciones', label: 'Publicaciones', icon: Newspaper, source: 'post' },
   { id: 'catalogo', label: 'Catálogo', icon: ShoppingBag, source: 'catalog' },
+  { id: 'duplicados', label: 'Posibles duplicados', icon: Copy }, // V7-M5b
   { id: 'revision', label: 'Revisión', icon: ClipboardCheck }, // V7-M4
 ]
 
@@ -63,6 +65,7 @@ export default function AdminFacebook() {
   const selectTab = (id) => {
     const next = new URLSearchParams(params)
     next.set('tab', id)
+    next.delete('q')
     setParams(next, { replace: true })
   }
   const onTabKey = (e, i) => {
@@ -127,6 +130,8 @@ export default function AdminFacebook() {
           <div role="tabpanel" id={`fb-panel-${active.id}`} aria-labelledby={`fb-tab-${active.id}`}>
             {active.source ? (
               <SourceItemsPanel key={active.source} source={active.source} status={status} connected={connected} />
+            ) : active.id === 'duplicados' ? (
+              <DuplicatesPanel key={`dup-${params.get('q') || ''}`} initialQuery={params.get('q') || ''} />
             ) : active.id === 'revision' ? (
               <ReviewPanel />
             ) : (

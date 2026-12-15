@@ -73,7 +73,23 @@ async function resolvePhoto({ ref, item, galleryById, graph, tokens }) {
   return { key: [item.id, m.id], src: m.src, refresh: () => graph.photoImages(m.id, tokens.page).then((x) => x?.src) }
 }
 
-async function storeImage({ repo, fetchImpl, photo }) {
+// V7-M5b (punto 3): el archivo lleva el nombre del producto y su número de foto: «El Viejo Mc Donald Tiene una Granja01.jpg».
+// Supabase Storage no acepta tildes ni «ñ» en los nombres: se escriben sin ellas («Fabulas», «Munecos»).
+export function productFileName(name, n, ext, copy = 1) {
+  const base =
+    String(name ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9 \-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80)
+      .trim() || 'Producto'
+  return `${base}${String(n).padStart(2, '0')}${copy > 1 ? ` (${copy})` : ''}.${ext}`
+}
+const MAX_NAME_TRIES = 20
+
+async function storeImage({ repo, fetchImpl, photo, name = '', index = 0 }) {
   const [itemId, mediaId] = photo.key
   const cached = await repo.getMediaImage(itemId, mediaId)
   if (cached) return { url: cached.public_url, reused: true }
@@ -87,10 +103,17 @@ async function storeImage({ repo, fetchImpl, photo }) {
     if (!fresh || fresh === photo.src) throw e
     img = await downloadImage(fresh, { fetchImpl })
   }
-  let row = await repo.getImage(img.sha256)
+  let row = await repo.getImage(img.sha256) // la misma foto ya copiada (con el nombre del primer producto que la usó)
   if (!row) {
-    const path = `products/meta/${img.sha256}.${img.ext}`
-    await repo.uploadImage(path, img.buf, img.mime)
+    let path = null
+    for (let copy = 1; copy <= MAX_NAME_TRIES && !path; copy++) {
+      const p = `products/meta/${productFileName(name, index + 1, img.ext, copy)}`
+      if (await repo.uploadImage(p, img.buf, img.mime)) path = p
+    }
+    if (!path) {
+      path = `products/meta/${img.sha256}.${img.ext}` // 20 productos con el mismo nombre: nombre único de respaldo
+      await repo.uploadImage(path, img.buf, img.mime)
+    }
     row = await repo.insertImage({ sha256: img.sha256, storage_path: path, public_url: repo.publicUrl(path), mime: img.mime, bytes: img.bytes, width: img.width || null, height: img.height || null })
   }
   await repo.linkMediaImage(itemId, mediaId, img.sha256)
@@ -114,7 +137,7 @@ async function importOne({ cfg, repo, graph, user, tokens, id, fetchImpl }) {
       return null
     }
     try {
-      return await storeImage({ repo, fetchImpl, photo: p })
+      return await storeImage({ repo, fetchImpl, photo: p, name: cand.name, index: i })
     } catch (e) {
       warnings.push(`Imagen ${i + 1}: ${e instanceof ImageError ? e.message : 'no se pudo copiar'}`)
       return null

@@ -23,6 +23,7 @@ import { detectBatch, previewRules, saveRules, setOverrides, overrideByQuery } f
 import { setStructures, confirmStructuresByQuery, saveCandidate, discardCandidates, createCandidate } from '../lib/meta/review.mjs'
 import { setSelection, selectByQuery, setMarketplaceUrl } from '../lib/meta/importer.mjs'
 import { json, errorResponse } from '../lib/meta/http.mjs'
+import { discardAsDuplicate, confirmDuplicate, restoreDuplicate } from '../lib/meta/duplicates.mjs'
 
 export default async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' })
@@ -59,6 +60,13 @@ export default async (req) => {
         return json(200, await selectByQuery({ cfg, repo, source: b.source, reviewed: b.reviewed, q: b.q, selected: b.selected !== false }))
       case 'marketplace':
         return json(200, await setMarketplaceUrl({ cfg, repo, itemId: b.itemId, url: b.url }))
+      // V7-M5b — posibles duplicados
+      case 'duplicate-discard':
+        return json(200, await discardAsDuplicate({ cfg, repo, user, id: b.id, of: b.of ?? null }))
+      case 'duplicate-confirm':
+        return json(200, await confirmDuplicate({ cfg, repo, user, id: b.id }))
+      case 'duplicate-restore':
+        return json(200, await restoreDuplicate({ cfg, repo, user, id: b.id }))
       default:
         throw new HttpError(400, 'bad_request', 'Acción no válida')
     }
