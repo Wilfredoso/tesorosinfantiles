@@ -71,12 +71,13 @@ function world() {
     publicUrl: (path) => `https://x.supabase.co/storage/v1/object/public/product-images/${path}`,
     insertImage: async (row) => { if (!db.images.has(row.sha256)) db.images.set(row.sha256, row); return db.images.get(row.sha256) },
     linkMediaImage: async (itemId, mediaId, sha) => db.links.set(`${itemId}|${mediaId}`, sha),
-    importCandidate: async (id, images) => {
+    importCandidate: async (id, images, _email, plain) => {
       const c = db.cands.get(id)
+      db.plain = plain
       if (c.status === 'imported' && c.product_id) return { product_id: c.product_id, already: true }
       if (c.status !== 'ready') throw new Error('candidate_not_ready')
       const pid = uuid(9000 + db.products.length)
-      db.products.push({ id: pid, name: c.name, images, is_active: false, stock: c.stock })
+      db.products.push({ id: pid, name: c.name, images, is_active: false, stock: c.stock, description: c.description_emojis === false ? plain : c.description })
       Object.assign(c, { status: 'imported', product_id: pid, selected: false })
       return { product_id: pid, already: false }
     },
@@ -94,8 +95,8 @@ test('Importar: crea el borrador con SOLO las imágenes elegidas, en su orden; l
   const repo = world()
   const post = { id: uuid(1), connection_id: 'c1', source: 'post', external_id: 'P_1', media: ['f1', 'f2', 'f3', 'f4'].map((id) => ({ id, type: 'photo', src: photoUrl(id) })) }
   repo.db.items.set(post.id, post)
-  repo.db.cands.set(uuid(11), { id: uuid(11), source_item_id: post.id, status: 'ready', name: 'Te Amo, Mamá', stock: 2, photo_ids: ['f3', 'f1'] })
-  repo.db.cands.set(uuid(12), { id: uuid(12), source_item_id: post.id, status: 'ready', name: 'Te Amo, Papá', stock: 0, photo_ids: ['f1'] })
+  repo.db.cands.set(uuid(11), { id: uuid(11), source_item_id: post.id, status: 'ready', name: 'Te Amo, Mamá', stock: 2, photo_ids: ['f3', 'f1'], description: '💖Para mamá\n\n✨Tapa dura', description_emojis: true })
+  repo.db.cands.set(uuid(12), { id: uuid(12), source_item_id: post.id, status: 'ready', name: 'Te Amo, Papá', stock: 0, photo_ids: ['f1'], description: '💙Para papá\n\n✨Tapa dura', description_emojis: false })
   const log = []
   const fetchImpl = fakeFetch({ [photoUrl('f1')]: { body: png(10, 10, 1) }, [photoUrl('f3')]: { body: png(10, 10, 3) } }, log)
   const r = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11), uuid(12)], fetchImpl })
@@ -109,6 +110,8 @@ test('Importar: crea el borrador con SOLO las imágenes elegidas, en su orden; l
   assert.deepEqual([p1.is_active, p1.stock, p1.images.length], [false, 2, 2])
   assert.match(p1.images[0], /products\/meta\/Te Amo Mama01\.png$/, 'la primera elegida (f3) es la principal')
   assert.equal(p2.images[0], p1.images[1], 'misma foto, mismo archivo')
+  // V7-M5d (punto 4): con emojis tal cual; «Sin emojis» → sin emojis y con los mismos saltos de línea
+  assert.deepEqual([p1.description, p2.description], ['💖Para mamá\n\n✨Tapa dura', 'Para papá\n\nTapa dura'])
   // Repetir no duplica
   const again = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
   assert.deepEqual([again.results[0].already, repo.db.products.length, repo.db.uploads], [true, 2, 2])

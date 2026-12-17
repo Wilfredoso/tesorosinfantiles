@@ -168,8 +168,8 @@ export function createRepo(db) {
       return must(await db.from('meta_images').select('*').eq('sha256', row.sha256).single())
     },
     linkMediaImage: async (itemId, mediaId, sha) => must(await db.from('meta_media_images').upsert({ source_item_id: itemId, media_id: mediaId, sha256: sha }, { onConflict: 'source_item_id,media_id' })),
-    importCandidate: async (candidateId, images, email) => {
-      const { data, error } = await db.rpc('meta_import_candidate', { p_candidate_id: candidateId, p_images: images, p_user: email })
+    importCandidate: async (candidateId, images, email, descriptionPlain = null) => {
+      const { data, error } = await db.rpc('meta_import_candidate', { p_candidate_id: candidateId, p_images: images, p_user: email, p_description_plain: descriptionPlain })
       if (error) throw new Error(error.message || 'import')
       return data
     },
@@ -203,6 +203,17 @@ export function createRepo(db) {
       return out
     },
     setMarketplaceUrl: async (itemId, url) => must(await db.from('meta_source_items').update({ marketplace_url: url }).eq('id', itemId)),
+    // V7-M5d — grupos de duplicados fijos
+    candidatesDupInfo: async (ids) => {
+      const out = []
+      for (let i = 0; i < ids.length; i += 100) {
+        const { data, error } = await db.from('meta_candidates').select('id,connection_id,source_item_id,dup_group_id,dup_excluded').in('id', ids.slice(i, i + 100))
+        if (error) throw new Error(error.message)
+        out.push(...(data || []))
+      }
+      return out
+    },
+    setDupGroup: async (ids, groupId) => must(await db.from('meta_candidates').update({ dup_group_id: groupId }).in('id', ids)),
     setPostUrl: async (itemId, url) => must(await db.from('meta_source_items').update({ post_url: url }).eq('id', itemId)), // V7-M5c
     galleryRefsExist: async (ids) => {
       const set = new Set()

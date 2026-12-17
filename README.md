@@ -57,7 +57,9 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    `025_v7_meta_duplicates.sql` (V7 · M5b) agrega el manejo de posibles duplicados («Descartar por
    duplicado», «Confirmar para importar») y hace que la base de datos lleve la cuenta real de productos de
    cada publicación (incluidos los agregados a mano). La `026_v7_meta_post_link.sql` (V7 · M5c)
-   agrega el enlace «Ver en Facebook» que se puede poner a mano en un producto del catálogo.
+   agrega el enlace «Ver en Facebook» que se puede poner a mano en un producto del catálogo. La
+   `027_v7_meta_groups_emojis.sql` (V7 · M5d) fija los grupos de posibles duplicados, agrega «No pertenece a
+   este grupo» y la opción de importar la descripción con o sin emojis. **Ejecútala antes de desplegar.**
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.

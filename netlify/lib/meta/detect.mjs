@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 // con N cuentos…), las líneas en blanco separan listas y se respeta la estructura confirmada a mano.
 // v3 (M5): «🩷 Colección Animales: tiene 6 mini libros (bosque, granja…)» es UN producto con su contenido;
 // productos con la misma viñeta separados por líneas en blanco siguen siendo la misma lista.
-export const DETECTOR_VERSION = 4
+export const DETECTOR_VERSION = 5
 export const AGE_GROUPS = ['0-12 meses', '1-2 años', '2-3 años', '3-4 años', '4-5 años', '5-6 años']
 const AGE_RANGES = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]
 const MAX_NAME = 120
@@ -212,6 +212,23 @@ export function titleList(text) {
   return parts.length >= 2 && parts.length <= 6 ? parts : null
 }
 
+// Líneas elegidas tal como se escribieron (con emojis), separadas por una línea en blanco donde el texto tenía párrafos
+export function buildDescription(lines, include) {
+  const out = []
+  let gap = false
+  for (const l of lines) {
+    if (l.type === 'blank') {
+      gap = out.length > 0
+      continue
+    }
+    if (!include(l)) continue
+    if (gap) out.push('')
+    out.push(String(l.raw).replace(/[ \t]{2,}/g, ' ').trim())
+    gap = false
+  }
+  return out.join('\n')
+}
+
 export function detectProducts(item, opts = {}) {
   const message = String(item?.message ?? '')
   const photos = (item?.media || []).filter((m) => m.type === 'photo' && m.id)
@@ -269,9 +286,10 @@ export function detectProducts(item, opts = {}) {
 
   // Descripción compartida: frases y características (sin entregas ni ítems)
   const usedItems = new Set(listBlocks[0]?.lines || [])
-  const descLines = content.filter((l) => ['title', 'sentence', 'attribute', 'header'].includes(l.type) && !usedItems.has(l)).map((l) => l.text)
+  // V7-M5d: la descripción conserva los emojis y los párrafos (líneas en blanco) del texto original
+  const description = buildDescription(lines, (l) => ['title', 'sentence', 'attribute', 'header'].includes(l.type) && !usedItems.has(l))
   const shared = {
-    description: descLines.join('\n').slice(0, 2000) || null,
+    description: description.slice(0, 2000) || null,
     age_groups: parseAge(attrs.filter((l) => /edad|meses|a[ñn]os|desde|partir/i.test(l.text)).map((l) => l.text).join(' ')) || [],
     // La caja o el estuche manda (un set de libritos de 7 × 7 cm se guarda con la medida de la caja)
     dimensions:
@@ -323,6 +341,9 @@ export function detectProducts(item, opts = {}) {
     const t = lead ? content[0] : content.find((l) => l.type === 'title' || l.type === 'header') || firstTitle
     const name = lead ? trimName(lead[1]) : trimName(stripPrice(t?.text || '').replace(/:\s*$/, ''))
     names = [{ name, segment: t?.raw || '', confident: !!lead || (!!t && t.type !== 'sentence' && name.length >= 3), price: null }]
+    // V7-M5d: en un solo producto, las líneas con viñeta sueltas («💖A los niños les encantan los cuentos.») también son descripción
+    const inList = new Set(isSet ? listBlocks[0]?.lines || [] : [])
+    shared.description = buildDescription(lines, (l) => ['title', 'sentence', 'attribute', 'header', 'item'].includes(l.type) && !inList.has(l)).slice(0, 2000) || null
     if (isSet && listBlocks[0] && !shared.description?.startsWith('Incluye:')) shared.description = [`Incluye: ${listBlocks[0].lines.map((l) => stripPrice(l.text)).join(', ')}.`, shared.description].filter(Boolean).join('\n')
   } else if (listBlocks.length) {
     kind = 'multi'

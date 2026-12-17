@@ -91,3 +91,69 @@ export async function restoreDuplicate({ cfg, repo, user, id, now = Date.now() }
   })
   return { candidate }
 }
+
+// ---------------------------------------------------------------------------
+// V7-M5d — Grupos fijos (punto 3) y «No pertenece a este grupo» (punto 2)
+// El panel arma los grupos por nombre; al mostrarlos en «Posibles duplicados» pide fijarlos («dup-pin»).
+// Desde ahí, una ficha sigue en su grupo aunque cambie todo su nombre, hasta que se la saque a mano.
+// ---------------------------------------------------------------------------
+const MAX_GROUPS = 300
+const MAX_GROUP_SIZE = 60
+
+export async function pinGroups({ cfg, repo, groups, newId }) {
+  const c = await activeConnection(repo, cfg)
+  if (!Array.isArray(groups) || groups.length > MAX_GROUPS) throw new HttpError(400, 'bad_request', 'Grupos no válidos')
+  let pinned = 0
+  const result = []
+  for (const g of groups) {
+    const ids = [...new Set((Array.isArray(g) ? g : []).filter(isUuid))].slice(0, MAX_GROUP_SIZE)
+    if (ids.length < 2) continue
+    const rows = (await repo.candidatesDupInfo(ids)).filter((r) => !r.connection_id || r.connection_id === c.id)
+    const existing = [...new Set(rows.map((r) => r.dup_group_id).filter(Boolean))]
+    const target = existing[0] || newId()
+    // Solo se suman las que aún no tienen grupo y no fueron sacadas de este
+    const add = rows.filter((r) => !r.dup_group_id && !(r.dup_excluded || []).includes(target)).map((r) => r.id)
+    if (add.length) {
+      await repo.setDupGroup(add, target)
+      pinned += add.length
+    }
+    result.push({ group: target, ids: rows.filter((r) => r.dup_group_id === target || add.includes(r.id)).map((r) => r.id) })
+  }
+  return { pinned, groups: result }
+}
+
+// «No pertenece a este grupo»: sale del grupo y no vuelve a entrar en él (deshacer = includeInGroup)
+export async function excludeFromGroup({ cfg, repo, id, group, now = Date.now() }) {
+  const c = await activeConnection(repo, cfg)
+  const cand = await ownCandidate(repo, c, id)
+  if (!isUuid(group)) throw new HttpError(400, 'bad_request', 'Grupo no válido')
+  const excluded = [...new Set([...(cand.dup_excluded || []), group])]
+  const candidate = await repo.updateCandidate(cand.id, {
+    dup_group_id: cand.dup_group_id === group ? null : cand.dup_group_id ?? null,
+    dup_excluded: excluded,
+    updated_at: iso(now),
+  })
+  return { candidate, group }
+}
+
+export async function includeInGroup({ cfg, repo, id, group, now = Date.now() }) {
+  const c = await activeConnection(repo, cfg)
+  const cand = await ownCandidate(repo, c, id)
+  if (!isUuid(group)) throw new HttpError(400, 'bad_request', 'Grupo no válido')
+  const candidate = await repo.updateCandidate(cand.id, {
+    dup_group_id: group,
+    dup_excluded: (cand.dup_excluded || []).filter((g) => g !== group),
+    updated_at: iso(now),
+  })
+  return { candidate, group }
+}
+
+// Importar con o sin emojis en la descripción (punto 4)
+export async function setDescriptionEmojis({ cfg, repo, id, value, now = Date.now() }) {
+  const c = await activeConnection(repo, cfg)
+  const cand = await ownCandidate(repo, c, id)
+  if (typeof value !== 'boolean') throw new HttpError(400, 'bad_request', 'Valor no válido')
+  if (cand.status === 'imported' && cand.product_id) throw new HttpError(409, 'imported', 'Ya se importó: cambia la descripción en Productos')
+  const candidate = await repo.updateCandidate(cand.id, { description_emojis: value, updated_at: iso(now) })
+  return { candidate }
+}

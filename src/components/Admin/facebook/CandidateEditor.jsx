@@ -5,6 +5,7 @@ import { AGE_GROUPS } from '../../../lib/ageGroups.js'
 import { MAX_PRODUCT_IMAGES as MAX_IMAGES, USED_DETAILS, DEFAULT_USED_DETAIL } from '../../../lib/productDetails.js'
 import { metaCandidates } from '../../../lib/metaApi.js'
 import { galleryItemsByIds } from '../../../lib/metaSources.js'
+import { stripEmojis, hasEmojis } from '../../../lib/emojis.js'
 import SafeImg from './SafeImg.jsx'
 import GalleryPicker from './GalleryPicker.jsx'
 
@@ -20,6 +21,7 @@ const toForm = (c, categories) => {
   return {
     name: c.name || '',
     description: c.description || '',
+    description_emojis: c.description_emojis !== false, // V7-M5d
     category_id: c.category_id || byName(c.category_hint),
     price: c.price ?? '',
     stock: c.stock ?? 0,
@@ -39,6 +41,11 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [showSource, setShowSource] = useState(false)
+  // Texto original de Facebook: el de la publicación, o el nombre + la descripción del producto del catálogo
+  const originalText = useMemo(
+    () => [item?.message, item?.extra?.description && item.extra.description.trim() !== String(item?.message || '').trim() ? item.extra.description : null].filter(Boolean).join('\n\n').trim(),
+    [item],
+  )
   const firstRef = useRef(null)
   const photos = useMemo(() => (item?.media || []).filter((m) => m.type === 'photo' && m.id), [item])
   const [gallery, setGallery] = useState(() => new Map()) // «g:<id>» → src
@@ -149,8 +156,46 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                 <label htmlFor="ce-description" className={label}>
                   Descripción
                 </label>
-                <textarea id="ce-description" value={form.description} onChange={set('description')} maxLength={5000} rows={5} className="input-field" {...a11y('description')} />
+                <textarea id="ce-description" value={form.description} onChange={set('description')} maxLength={5000} rows={9} className="input-field resize-y leading-relaxed" {...a11y('description')} />
+                <p className="mt-1 text-xs text-ink/40">Pulsa Enter para cambiar de renglón: los saltos de línea y los párrafos se respetan en la tienda.</p>
                 {err('description')}
+                {/* V7-M5d (punto 4): con o sin emojis al importar; y volver a tomar el texto original */}
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Emojis en la descripción" data-testid="ce-emojis">
+                  <span className="text-ink/55">Importar la descripción:</span>
+                  {[
+                    { v: true, label: 'Con emojis' },
+                    { v: false, label: 'Sin emojis' },
+                  ].map((o) => (
+                    <button
+                      key={String(o.v)}
+                      type="button"
+                      aria-pressed={form.description_emojis === o.v}
+                      onClick={() => setForm((f) => ({ ...f, description_emojis: o.v }))}
+                      className={`rounded-full px-3 py-1 font-semibold transition ${form.description_emojis === o.v ? 'bg-navy-500 text-white' : 'bg-ink/5 text-ink/60 hover:text-ink'}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                  {originalText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!form.description.trim() || window.confirm('¿Reemplazar la descripción por el texto original de Facebook (con sus emojis y saltos de línea)?'))
+                          setForm((f) => ({ ...f, description: originalText.slice(0, 5000) }))
+                      }}
+                      className="ml-auto font-semibold text-coral-700 hover:underline"
+                      data-testid="ce-use-original"
+                    >
+                      Usar el texto original
+                    </button>
+                  )}
+                </div>
+                {!form.description_emojis && hasEmojis(form.description) && (
+                  <div className="mt-2 rounded-2xl bg-ink/5 p-3 text-xs" data-testid="ce-plain-preview">
+                    <p className="mb-1 font-semibold text-ink/60">Así se importará (sin emojis):</p>
+                    <p className="max-h-40 overflow-y-auto whitespace-pre-line text-ink/70">{stripEmojis(form.description)}</p>
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2 sm:col-span-1">

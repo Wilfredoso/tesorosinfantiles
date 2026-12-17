@@ -5,6 +5,7 @@
 //   · El producto se crea con meta_import_candidate (transaccional): repetir no duplica.
 // También: «Actualizar fotos» de los productos relacionados del catálogo, selección para importar y
 // enlace de Marketplace agregado a mano.
+import { stripEmojis } from '../../../src/lib/emojis.js'
 import { decryptSecret, parseTokenKey } from './crypto.mjs'
 import { HttpError } from './auth.mjs'
 import { MetaGraphError } from './graph.mjs'
@@ -145,7 +146,8 @@ async function importOne({ cfg, repo, graph, user, tokens, id, fetchImpl }) {
   })
   const urls = [...new Set(stored.filter(Boolean).map((s) => s.url))]
   try {
-    const r = await repo.importCandidate(cand.id, urls, user.email)
+    // V7-M5d: si la ficha pide «Sin emojis», se envía la descripción sin emojis (mismos saltos de línea)
+    const r = await repo.importCandidate(cand.id, urls, user.email, cand.description_emojis === false ? stripEmojis(cand.description) : null)
     if (warnings.length) await repo.updateCandidate(cand.id, { import_error: warnings.join(' · ').slice(0, 500) })
     return { id, ok: true, already: !!r.already, productId: r.product_id, images: urls.length, warnings, bytes: stored.reduce((n, s) => n + (s?.bytes || 0), 0) }
   } catch (e) {

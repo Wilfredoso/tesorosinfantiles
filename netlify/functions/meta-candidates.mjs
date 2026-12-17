@@ -23,7 +23,8 @@ import { detectBatch, previewRules, saveRules, setOverrides, overrideByQuery } f
 import { setStructures, confirmStructuresByQuery, saveCandidate, discardCandidates, createCandidate } from '../lib/meta/review.mjs'
 import { setSelection, selectByQuery, setMarketplaceUrl, setPostUrl } from '../lib/meta/importer.mjs'
 import { json, errorResponse } from '../lib/meta/http.mjs'
-import { discardAsDuplicate, confirmDuplicate, restoreDuplicate } from '../lib/meta/duplicates.mjs'
+import { discardAsDuplicate, confirmDuplicate, restoreDuplicate, pinGroups, excludeFromGroup, includeInGroup, setDescriptionEmojis } from '../lib/meta/duplicates.mjs'
+import { randomUUID } from 'node:crypto'
 
 export default async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' })
@@ -69,6 +70,15 @@ export default async (req) => {
         return json(200, await confirmDuplicate({ cfg, repo, user, id: b.id }))
       case 'duplicate-restore':
         return json(200, await restoreDuplicate({ cfg, repo, user, id: b.id }))
+      // V7-M5d
+      case 'dup-pin':
+        return json(200, await pinGroups({ cfg, repo, groups: b.groups, newId: randomUUID }))
+      case 'dup-exclude':
+        return json(200, await excludeFromGroup({ cfg, repo, id: b.id, group: b.group }))
+      case 'dup-include':
+        return json(200, await includeInGroup({ cfg, repo, id: b.id, group: b.group }))
+      case 'candidate-emojis':
+        return json(200, await setDescriptionEmojis({ cfg, repo, id: b.id, value: b.value }))
       default:
         throw new HttpError(400, 'bad_request', 'Acción no válida')
     }

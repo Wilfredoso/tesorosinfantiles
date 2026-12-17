@@ -28,7 +28,8 @@ function PhotoStrip({ ids, media, label }) {
 }
 
 // V7-M5b — «Posible duplicado» abre la pestaña de duplicados; «Descartada por duplicado de …» con Restaurar.
-export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates, dupTargets, onShowDuplicates }) {
+// V7-M5d: «Descripción: Con emojis / Sin emojis» en cada ficha (onEmojis).
+export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates, dupTargets, onShowDuplicates, onEmojis }) {
   if (!candidates) return null
   const addButton = onAdd && (
     <button type="button" onClick={onAdd} className="inline-flex items-center gap-1 text-sm font-semibold text-coral-700 hover:underline" data-testid="fb-candidate-add">
@@ -146,6 +147,25 @@ export default function CandidateList({ candidates, media, unassigned = [], onEd
                     <button type="button" onClick={() => onDiscard(c, c.status !== 'discarded')} className="inline-flex items-center gap-1 text-ink/60 hover:underline" data-testid="fb-candidate-discard">
                       {c.status === 'discarded' ? <RotateCcw size={14} aria-hidden="true" /> : <Ban size={14} aria-hidden="true" />} {c.status === 'discarded' ? 'Restaurar' : 'Descartar'}
                     </button>
+                  )}
+                  {onEmojis && c.status !== 'discarded' && (
+                    <span className="ml-auto inline-flex items-center gap-1 text-xs" role="group" aria-label={`Emojis en la descripción de ${c.name || 'este producto'}`} data-testid="fb-candidate-emojis">
+                      <span className="text-ink/50">Descripción:</span>
+                      {[
+                        { v: true, label: 'Con emojis' },
+                        { v: false, label: 'Sin emojis' },
+                      ].map((o) => (
+                        <button
+                          key={String(o.v)}
+                          type="button"
+                          aria-pressed={(c.description_emojis !== false) === o.v}
+                          onClick={() => (c.description_emojis !== false) !== o.v && onEmojis(c, o.v)}
+                          className={`rounded-full px-2 py-0.5 font-semibold transition ${(c.description_emojis !== false) === o.v ? 'bg-navy-500 text-white' : 'bg-ink/5 text-ink/60 hover:text-ink'}`}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </span>
                   )}
                 </div>
               )}

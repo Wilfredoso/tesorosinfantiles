@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Search, Copy, Star, CheckCircle2, Ban, RotateCcw, Pencil, Info, Images, ListChecks, Calendar } from 'lucide-react'
+import { Search, Copy, Star, CheckCircle2, Ban, RotateCcw, Pencil, Info, Images, ListChecks, Calendar, LogOut } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
 import { metaCandidates } from '../../../lib/metaApi.js'
 import {
@@ -30,7 +30,7 @@ function SourceBadge({ source }) {
   )
 }
 
-function Member({ group, m, busy, onConfirm, onDiscard, onKeepOnly, onRestore, onEdit, children }) {
+function Member({ group, m, busy, onConfirm, onDiscard, onKeepOnly, onRestore, onEdit, onExclude, children }) {
   const { c, score } = m
   const recommended = c.id === group.recommended
   const discarded = c.status === 'discarded'
@@ -102,6 +102,9 @@ function Member({ group, m, busy, onConfirm, onDiscard, onKeepOnly, onRestore, o
             <button type="button" className="btn-secondary px-3 py-1.5 text-xs text-coral-700" disabled={busy} onClick={() => onDiscard(m)} data-testid="fb-dup-discard">
               <Ban size={14} aria-hidden="true" /> Descartar por duplicado
             </button>
+            <button type="button" className="btn-secondary px-3 py-1.5 text-xs" disabled={busy} onClick={() => onExclude(m)} data-testid="fb-dup-exclude" title="Saca esta ficha del grupo: no es el mismo producto">
+              <LogOut size={14} aria-hidden="true" /> No pertenece a este grupo
+            </button>
             <button type="button" className="inline-flex items-center gap-1 px-2 text-xs font-semibold text-coral-700 hover:underline" disabled={busy} onClick={() => onEdit(m)}>
               <Pencil size={14} aria-hidden="true" /> {c.reviewed_at ? 'Editar revisión' : 'Revisar'}
             </button>
@@ -131,7 +134,13 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
   const load = useCallback(async () => {
     setError(null)
     try {
-      const res = await loadDuplicateGroups({ state, scope, q: query, page })
+      let res = await loadDuplicateGroups({ state, scope, q: query, page })
+      // V7-M5d (punto 3): los grupos encontrados quedan fijos en el servidor; desde ahí no se deshacen al cambiar
+      // el nombre de una ficha, solo con «No pertenece a este grupo».
+      if (res.toPin?.length) {
+        const r = await metaCandidates({ action: 'dup-pin', groups: res.toPin.slice(0, 300) }).catch(() => null)
+        if (r?.pinned) res = await loadDuplicateGroups({ state, scope, q: query, page })
+      }
       setData(res)
       const ids = res.groups.flatMap((g) => g.members.map((m) => m.c.id))
       setRelated(await loadRelatedLinks(ids).catch(() => new Map()))
@@ -139,7 +148,13 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
       setDupIndex(await loadDuplicateIndex().catch(() => null))
     } catch (e) {
       console.error(e)
-      setError(/discard_reason|duplicate_|dup_discarded/.test(e?.message || '') ? 'Falta ejecutar la migración 025_v7_meta_duplicates.sql en Supabase.' : 'No se pudieron cargar los posibles duplicados.')
+      setError(
+        /dup_group_id|dup_excluded|description_emojis/.test(e?.message || '')
+          ? 'Falta ejecutar la migración 027_v7_meta_groups_emojis.sql en Supabase.'
+          : /discard_reason|duplicate_|dup_discarded/.test(e?.message || '')
+            ? 'Falta ejecutar la migración 025_v7_meta_duplicates.sql en Supabase.'
+            : 'No se pudieron cargar los posibles duplicados.',
+      )
     }
   }, [state, scope, query, page])
 
@@ -192,6 +207,38 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
       return r
     }, `Listo: te quedas con esta ficha y ${rest.length} quedan descartadas por duplicado.`)
   }
+  // V7-M5d (punto 2): «No pertenece a este grupo» (con Deshacer)
+  const onExclude = (group) => async (m) => {
+    let groupId = group.groupId
+    if (!groupId) {
+      const r = await metaCandidates({ action: 'dup-pin', groups: [group.members.map((x) => x.c.id)] }).catch(() => null)
+      groupId = r?.groups?.[0]?.group
+    }
+    if (!groupId) return toast.error('No se pudo sacar la ficha del grupo. Vuelve a intentarlo.')
+    await run(
+      () => metaCandidates({ action: 'dup-exclude', id: m.c.id, group: groupId }),
+      null,
+    )
+    toast(
+      (t) => (
+        <span className="flex items-center gap-3 text-sm">
+          «{m.c.name || 'Sin nombre'}» salió del grupo.
+          <button
+            type="button"
+            className="font-semibold text-coral-700 underline"
+            onClick={async () => {
+              toast.dismiss(t.id)
+              await run(() => metaCandidates({ action: 'dup-include', id: m.c.id, group: groupId }), 'La ficha volvió al grupo.')
+            }}
+          >
+            Deshacer
+          </button>
+        </span>
+      ),
+      { duration: 8000 },
+    )
+  }
+  const onEmojis = (c, value) => run(() => metaCandidates({ action: 'candidate-emojis', id: c.id, value }), value ? 'Se importará con emojis.' : 'Se importará sin emojis.')
   const onRestore = (m) => run(() => metaCandidates({ action: 'duplicate-restore', id: m.c.id }), 'Ficha restaurada.')
   const onStructure = (item, value) =>
     run(async () => {
@@ -211,10 +258,11 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
         <p className="flex items-start gap-2">
           <Info size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
-            Aquí se juntan las fichas con el <strong>mismo nombre</strong> que vienen de distintas publicaciones y del catálogo. Compara
+            Aquí se juntan las fichas con el <strong>mismo nombre o uno muy parecido</strong> que vienen de distintas publicaciones y del catálogo. Compara
             fotos, datos y fecha; la <strong>Recomendada</strong> es la más completa (luego la de más fotos y la más reciente). Al
-            descartar una por duplicado pasa a «Descartados por duplicado» de su pestaña. Se agrupan también los nombres que solo
-            difieren después del guion («Cuentos de la Granja – Cuentos clásicos» y «Cuentos de la Granja»). La ficha del catálogo
+            descartar una por duplicado pasa a «Descartados por duplicado» de su pestaña. Se agrupan los nombres que comparten
+            la mayor parte de sus palabras, aunque no sean idénticos. Un grupo ya encontrado no se deshace aunque cambies el
+            nombre de una ficha: para sacarla, usa «No pertenece a este grupo». La ficha del catálogo
             muestra «Ver en Facebook» de la publicación del mismo producto.
           </span>
         </p>
@@ -290,7 +338,7 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
                     </header>
                     <ul className="space-y-3">
                       {g.members.map((m) => (
-                        <Member key={m.c.id} group={g} m={m} busy={busy} onConfirm={onConfirm} onDiscard={onDiscard(g)} onKeepOnly={onKeepOnly(g)} onRestore={onRestore} onEdit={(x) => setEditing({ candidate: x.c, item: x.item })}>
+                        <Member key={m.c.id} group={g} m={m} busy={busy} onConfirm={onConfirm} onDiscard={onDiscard(g)} onKeepOnly={onKeepOnly(g)} onRestore={onRestore} onExclude={onExclude(g)} onEdit={(x) => setEditing({ candidate: x.c, item: x.item })}>
                           {m.item && (
                             <ul>
                               <ItemRow
@@ -304,6 +352,7 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
                                 related={related.get(m.c.id)}
                                 dupTargets={targets}
                                 dupIndex={dupIndex}
+                                onEmojis={onEmojis}
                               />
                             </ul>
                           )}

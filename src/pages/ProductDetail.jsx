@@ -137,7 +137,7 @@ export default function ProductDetail() {
             <ConditionBadge condition={pricing.badgeCondition} label={badgeLabelFor(product, pricing.badgeCondition)} />
           </div>
           <PriceDisplay pricing={pricing} size="detail" className="mt-2" />
-          <p className="text-ink/60 mt-4 leading-relaxed">{product.description}</p>
+          <p className="text-ink/60 mt-4 leading-relaxed whitespace-pre-line break-words" data-testid="product-description">{product.description}</p>
 
           <p className="text-ink/50 text-sm font-semibold mt-3">
             Edad recomendada: {formatAgeGroups(product.age_groups)}

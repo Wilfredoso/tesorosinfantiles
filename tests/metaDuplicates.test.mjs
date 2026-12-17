@@ -99,3 +99,36 @@ test('Punto 4: enlace de la publicación puesto a mano (solo facebook.com, sin M
   for (const bad of ['http://facebook.com/x/posts/1', 'https://evil.com/posts/1', 'https://www.facebook.com/', 'https://www.facebook.com/marketplace/item/1234567/', 'javascript:alert(1)', 'https://user:p@facebook.com/x'])
     assert.equal(normalizePostUrl(bad), undefined, bad)
 })
+
+import { pinGroups, excludeFromGroup, includeInGroup, setDescriptionEmojis } from '../netlify/lib/meta/duplicates.mjs'
+import { buildDescription, classifyLine } from '../netlify/lib/meta/detect.mjs'
+
+test('M5d: fijar grupos, «No pertenece a este grupo», deshacer y emojis', async () => {
+  const repo = repoWith(
+    [
+      { id: id(41), source_item_id: POST.id, source: 'post', status: 'ready', name: 'A', dup_excluded: [] },
+      { id: id(42), source_item_id: CAT.id, source: 'catalog', status: 'ready', name: 'A', dup_excluded: [] },
+      { id: id(43), source_item_id: POST2.id, source: 'post', status: 'ready', name: 'A', dup_excluded: ['G9'] },
+    ],
+    [POST, CAT, POST2],
+  )
+  repo.candidatesDupInfo = async (ids) => ids.map((x) => repo.db.cands.get(x)).filter(Boolean)
+  repo.setDupGroup = async (ids, g) => ids.forEach((x) => (repo.db.cands.get(x).dup_group_id = g))
+  const r = await pinGroups({ cfg, repo, groups: [[id(41), id(42), id(43)]], newId: () => 'G9' })
+  assert.deepEqual([r.pinned, r.groups[0].group, r.groups[0].ids.length], [2, 'G9', 2], 'la sacada antes no vuelve a entrar')
+  await assert.rejects(excludeFromGroup({ cfg, repo, id: id(42), group: 'G9' }), (e) => e.status === 400, 'el grupo debe ser un identificador válido')
+  const G = id(77)
+  await repo.setDupGroup([id(41), id(42)], G)
+  const ex = await excludeFromGroup({ cfg, repo, id: id(42), group: G })
+  assert.deepEqual([ex.candidate.dup_group_id, ex.candidate.dup_excluded], [null, [G]])
+  const back = await includeInGroup({ cfg, repo, id: id(42), group: G })
+  assert.deepEqual([back.candidate.dup_group_id, back.candidate.dup_excluded], [G, []])
+  const em = await setDescriptionEmojis({ cfg, repo, id: id(41), value: false })
+  assert.equal(em.candidate.description_emojis, false)
+  await assert.rejects(setDescriptionEmojis({ cfg, repo, id: id(41), value: 'no' }), (e) => e.status === 400)
+})
+
+test('M5d: la descripción detectada conserva emojis, viñetas sueltas y párrafos', () => {
+  const lines = 'Título ✨\n\n💖Línea uno.\n💖Línea dos\n\nEntregas en Cochabamba'.split('\n').map(classifyLine)
+  assert.equal(buildDescription(lines, (l) => l.type !== 'delivery'), 'Título ✨\n\n💖Línea uno.\n💖Línea dos')
+})

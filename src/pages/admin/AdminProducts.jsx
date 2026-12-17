@@ -177,10 +177,10 @@ export default function AdminProducts() {
                   </td>
                   <td className="p-4">
                     <div className="flex items-center justify-end gap-2">
-                      <button onClick={() => openEdit(p)} className="h-8 w-8 flex items-center justify-center rounded-full hover:bg-ink/5">
+                      <button onClick={() => openEdit(p)} aria-label={`Editar producto ${p.name}`} title="Editar producto" className="h-8 w-8 flex items-center justify-center rounded-full hover:bg-ink/5">
                         <Pencil size={15} />
                       </button>
-                      <button onClick={() => handleDelete(p)} className="h-8 w-8 flex items-center justify-center rounded-full hover:bg-coral-50 text-coral-600">
+                      <button onClick={() => handleDelete(p)} aria-label={`Eliminar producto ${p.name}`} title="Eliminar producto" className="h-8 w-8 flex items-center justify-center rounded-full hover:bg-coral-50 text-coral-600">
                         <Trash2 size={15} />
                       </button>
                     </div>

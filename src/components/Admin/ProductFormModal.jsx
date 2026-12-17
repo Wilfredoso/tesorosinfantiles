@@ -200,7 +200,8 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
 
               <div>
                 <label htmlFor="pf-description" className={label}>Descripción</label>
-                <textarea id="pf-description" name="description" value={form.description} onChange={handleChange} className="input-field min-h-20" />
+                <textarea id="pf-description" name="description" value={form.description} onChange={handleChange} rows={7} className="input-field min-h-20 resize-y leading-relaxed" aria-describedby="pf-description-help" />
+                <p id="pf-description-help" className="mt-1 text-xs text-ink/45">Pulsa Enter para cambiar de renglón: los saltos de línea se muestran igual en la tienda.</p>
               </div>
 
               <div>

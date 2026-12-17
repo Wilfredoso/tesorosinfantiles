@@ -85,7 +85,7 @@ export function validateCandidateFields(input, { mediaIds = [], categoryIds = []
   const condition_detail = condition === 'Usado' ? (USED_DETAILS.includes(f.condition_detail) ? f.condition_detail : 'usado') : null
   const photo_ids = [...new Set(Array.isArray(f.photo_ids) ? f.photo_ids.filter((id) => mediaIds.includes(id)) : [])]
   if (photo_ids.length > MAX_IMAGES) errors.photo_ids = `Máximo ${MAX_IMAGES} imágenes por producto`
-  const values = { name, description: description || null, price, category_id, stock, width_cm, length_cm, variant: variant || null, age_groups, condition, condition_detail, photo_ids: photo_ids.slice(0, MAX_IMAGES) }
+  const values = { name, description: description || null, description_emojis: f.description_emojis !== false, price, category_id, stock, width_cm, length_cm, variant: variant || null, age_groups, condition, condition_detail, photo_ids: photo_ids.slice(0, MAX_IMAGES) }
   return { values, errors }
 }
 

@@ -240,7 +240,7 @@ export function StructureControl({ item, onStructure }) {
 }
 
 // V7-M5b: también se usa en «Posibles duplicados». related = enlaces que vienen de fichas descartadas como duplicado.
-export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false, dupIndex = null }) {
+export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false, dupIndex = null, onEmojis }) {
   const [open, setOpen] = useState(defaultOpen)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
   // V7-M5c: «Ver en Facebook» del catálogo = enlace a mano, o el de la publicación con el mismo producto (punto 4)
@@ -367,6 +367,7 @@ export function ItemRow({ item, source, since, candidates, onOverride, onStructu
               duplicates={duplicates}
               dupTargets={dupTargets}
               onShowDuplicates={onShowDuplicates}
+              onEmojis={onEmojis}
               unassigned={(item.media || []).filter((m) => m.type === 'photo' && m.id && !(candidates || []).some((c) => c.photo_ids?.includes(m.id))).map((m) => m.id)}
             />
           )}
@@ -671,6 +672,16 @@ export default function SourceItemsPanel({ source, status, connected }) {
     }
   }
   const duplicates = useCallback((c) => duplicateInfo(dupIndex, c), [dupIndex])
+  // V7-M5d (punto 4): importar la descripción con o sin emojis
+  const onEmojis = async (c, value) => {
+    try {
+      await metaCandidates({ action: 'candidate-emojis', id: c.id, value })
+      toast.success(value ? 'Se importará con emojis' : 'Se importará sin emojis (los saltos de línea se mantienen)')
+      await refreshAll()
+    } catch (e) {
+      toast.error(CALL_ERRORS[e.code] || e.message || 'No se pudo cambiar')
+    }
+  }
   const onShowDuplicates = (c) => navigate(`/admin/facebook?tab=duplicados&q=${encodeURIComponent(c.name || '')}`)
   // Ficha a sumar por fila: enlaces de las fichas descartadas como duplicado de alguna de sus fichas
   const relatedFor = (itemId) => {
@@ -1014,6 +1025,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
                       onShowDuplicates={onShowDuplicates}
                       defaultOpen={dup === 'discarded'}
                       dupIndex={dupIndex}
+                      onEmojis={onEmojis}
                     />
                   ))}
                 </ul>

@@ -267,3 +267,60 @@ test('Punto 1 y 4: «Ya existe / No existe en la tienda» y «Ver en Facebook» 
   assert.deepEqual(fichaLinks({ source: 'catalog', permalink: 'https://facebook.com/' }, null, autoPostLinks(index, [cands[1]])), [{ href: 'https://www.facebook.com/327206857146318/posts/1', label: 'Ver en Facebook' }])
   assert.deepEqual(fichaLinks({ source: 'catalog', post_url: 'https://www.facebook.com/a/posts/9' }, null, ['https://www.facebook.com/b/posts/1']).map((l) => l.label), ['Ver en Facebook', 'Ver en Facebook (2)'], 'el puesto a mano va primero')
 })
+
+// ---------------------------------------------------------------------------
+// V7-M5d (aprobación de M5c)
+// ---------------------------------------------------------------------------
+import { similarNames, nameTokens, clusterNodes } from '../src/lib/metaSources.js'
+import { stripEmojis, hasEmojis } from '../src/lib/emojis.js'
+
+test('Punto 1: nombres parecidos (la mayor parte de las palabras) se agrupan; colecciones distintas no', () => {
+  const A = '🎶Baby Einstein - Allá Vamos! Libro interactivo con 10 botones con sonidos ¡Cronch! ¡Boing! ¡Riiiing! 🎶'
+  const B = '🎶Baby Einstein - Allá Vamos! Libro interactivo con 10 botones con sonidos 🎶'
+  const C = '🎶Baby Einstein - Allá Vamos! Libro interactivo con 10 botones: sonidos ¡Cronch! ¡Boing! ¡Riiing!'
+  assert.ok(similarNames(A, B) && similarNames(A, C) && similarNames(B, C))
+  assert.ok(nameTokens('¡Riiiing!').includes('ring'))
+  for (const [x, y] of [
+    ['Mi primera biblioteca: Colores', 'Mi primera biblioteca: Animales'],
+    ['Te Amo, Mamá', 'Te Amo, Papá'],
+    ['Oraciones para Niños Pequeños', 'Oraciones para Niñas pequeñas'],
+    ['Baby Einstein Animales Asombrosos', 'Baby Einstein ¡Allá Vamos!'],
+    ['Libro de cuentos', 'Libro de cuentos Disney Princesas'],
+  ])
+    assert.equal(similarNames(x, y), false, `${x} ≠ ${y}`)
+  const rows = [
+    { id: 'p', name: A, source: 'post', source_item_id: 'P1', status: 'ready' },
+    { id: 'k1', name: B, source: 'catalog', source_item_id: 'K1', status: 'ready' },
+    { id: 'k2', name: C, source: 'catalog', source_item_id: 'K2', status: 'ready' },
+  ]
+  for (const scope of ['all', 'mixed']) assert.deepEqual(groupDuplicates(rows, { state: 'pending', scope }).map((g) => g.members.length), [3], scope)
+  assert.equal(groupDuplicates(rows, { state: 'pending', scope: 'mixed', q: 'Baby Einstein' }).length, 1, 'la búsqueda «Baby Einstein» lo encuentra')
+})
+
+test('Puntos 2 y 3: un grupo fijado no se deshace al cambiar el nombre; «No pertenece» saca la ficha para siempre', () => {
+  const G = 'g-1'
+  const rows = [
+    { id: 'p1', name: 'Terra Mágica de Unicornios y Hadas', source: 'post', source_item_id: 'P1', status: 'ready', dup_group_id: G },
+    { id: 'p2', name: 'Un nombre totalmente distinto', source: 'post', source_item_id: 'P2', status: 'ready', dup_group_id: G }, // renombrada
+    { id: 'k1', name: 'Terra Mágica de Unicornios y Hadas – Rompecabezas', source: 'catalog', source_item_id: 'K1', status: 'ready', dup_group_id: G },
+    { id: 'k2', name: 'Terra Mágica de Unicornios y Hadas', source: 'catalog', source_item_id: 'K2', status: 'ready', dup_excluded: [G] }, // sacada a mano
+  ]
+  const g = groupDuplicates(rows, { state: 'pending', scope: 'mixed' })
+  assert.deepEqual(g.map((x) => [x.groupId, x.members.map((m) => m.id).sort()]), [[G, ['k1', 'p1', 'p2']]])
+  // dos grupos fijados distintos no se juntan aunque los nombres coincidan
+  const two = clusterNodes(
+    [
+      { name: 'Cubo mágico de madera', pin: 'a' },
+      { name: 'Cubo mágico de madera', pin: 'b' },
+    ],
+    { nameOf: (n) => n.name, pinOf: (n) => n.pin },
+  )
+  assert.equal(two.length, 2)
+})
+
+test('Punto 4: quitar emojis conserva los saltos de línea y los párrafos', () => {
+  const t = 'Cuentos de la Granja ✨🐑🐄\n\n💖A los niños les encantan los cuentos.\n💖Formato: 16.5 x 20.5 cm 👍🏽\n\n\n1️⃣ Tapa dura'
+  assert.equal(stripEmojis(t), 'Cuentos de la Granja\n\nA los niños les encantan los cuentos.\nFormato: 16.5 x 20.5 cm\n\n1 Tapa dura')
+  assert.ok(hasEmojis(t) && !hasEmojis(stripEmojis(t)))
+  assert.equal(stripEmojis(null), null)
+})
