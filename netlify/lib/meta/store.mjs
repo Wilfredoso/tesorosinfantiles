@@ -203,6 +203,7 @@ export function createRepo(db) {
       return out
     },
     setMarketplaceUrl: async (itemId, url) => must(await db.from('meta_source_items').update({ marketplace_url: url }).eq('id', itemId)),
+    setPostUrl: async (itemId, url) => must(await db.from('meta_source_items').update({ post_url: url }).eq('id', itemId)), // V7-M5c
     galleryRefsExist: async (ids) => {
       const set = new Set()
       for (const part of chunks(ids)) must(await db.from('meta_source_items').select('id').eq('source', 'photo').in('id', part)).forEach((r) => set.add(r.id))

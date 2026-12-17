@@ -21,7 +21,7 @@ import { requireAdmin, HttpError } from '../lib/meta/auth.mjs'
 import { createAdminClient, createRepo } from '../lib/meta/store.mjs'
 import { detectBatch, previewRules, saveRules, setOverrides, overrideByQuery } from '../lib/meta/candidates.mjs'
 import { setStructures, confirmStructuresByQuery, saveCandidate, discardCandidates, createCandidate } from '../lib/meta/review.mjs'
-import { setSelection, selectByQuery, setMarketplaceUrl } from '../lib/meta/importer.mjs'
+import { setSelection, selectByQuery, setMarketplaceUrl, setPostUrl } from '../lib/meta/importer.mjs'
 import { json, errorResponse } from '../lib/meta/http.mjs'
 import { discardAsDuplicate, confirmDuplicate, restoreDuplicate } from '../lib/meta/duplicates.mjs'
 
@@ -60,6 +60,8 @@ export default async (req) => {
         return json(200, await selectByQuery({ cfg, repo, source: b.source, reviewed: b.reviewed, q: b.q, selected: b.selected !== false }))
       case 'marketplace':
         return json(200, await setMarketplaceUrl({ cfg, repo, itemId: b.itemId, url: b.url }))
+      case 'post-link': // V7-M5c
+        return json(200, await setPostUrl({ cfg, repo, itemId: b.itemId, url: b.url }))
       // V7-M5b — posibles duplicados
       case 'duplicate-discard':
         return json(200, await discardAsDuplicate({ cfg, repo, user, id: b.id, of: b.of ?? null }))

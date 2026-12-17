@@ -256,4 +256,36 @@ export async function setMarketplaceUrl({ cfg, repo, itemId, url }) {
   return { marketplace_url: clean }
 }
 
+// V7-M5c (punto 4): enlace «Ver en Facebook» puesto a mano en un producto del catálogo.
+// Acepta el enlace de una publicación o foto de facebook.com (no Marketplace); quita lo que sobra de la dirección.
+const KEEP_QUERY = { '/permalink.php': ['story_fbid', 'id'], '/story.php': ['story_fbid', 'id'], '/photo.php': ['fbid', 'set'], '/photo': ['fbid', 'set'], '/photo/': ['fbid', 'set'] }
+export function normalizePostUrl(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s) return null
+  let u
+  try {
+    u = new URL(s)
+  } catch {
+    return undefined
+  }
+  if (u.protocol !== 'https:' || !/^(www\.|web\.|m\.)?facebook\.com$/i.test(u.hostname) || u.username || u.password) return undefined
+  if (u.pathname === '/' || /^\/marketplace\//i.test(u.pathname) || /\s/.test(u.pathname)) return undefined
+  const keep = KEEP_QUERY[u.pathname] || []
+  const q = new URLSearchParams()
+  keep.forEach((k) => u.searchParams.get(k) && q.set(k, u.searchParams.get(k)))
+  const out = `https://www.facebook.com${u.pathname}${q.toString() ? `?${q}` : ''}`
+  return out.length <= 500 ? out : undefined
+}
+
+export async function setPostUrl({ cfg, repo, itemId, url }) {
+  const c = await activeConnection(repo, cfg)
+  if (!isUuid(itemId)) throw new HttpError(400, 'bad_request', 'Producto no válido')
+  const clean = normalizePostUrl(url)
+  if (clean === undefined) throw new HttpError(422, 'invalid', 'Pega el enlace de la publicación de Facebook (facebook.com/…)')
+  const item = await repo.getSourceItem(itemId)
+  if (!item || item.connection_id !== c.id) throw new HttpError(404, 'not_found', 'El producto no existe')
+  await repo.setPostUrl(itemId, clean)
+  return { post_url: clean }
+}
+
 export { isAllowedImageUrl }

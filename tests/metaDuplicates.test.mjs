@@ -89,3 +89,13 @@ test('Punto 4: «Fábulas de Animales y Fábulas de la Granja: dos …» marcada
   assert.deepEqual(titleList('Colección A, Colección B y Colección C: tres libros'), ['Colección A', 'Colección B', 'Colección C'])
   assert.equal(titleList('Sin dos puntos'), null)
 })
+
+import { normalizePostUrl } from '../netlify/lib/meta/importer.mjs'
+test('Punto 4: enlace de la publicación puesto a mano (solo facebook.com, sin Marketplace)', () => {
+  assert.equal(normalizePostUrl('https://web.facebook.com/327206857146318/posts/pfbid0abc?__cft__[0]=x&mibextid=y'), 'https://www.facebook.com/327206857146318/posts/pfbid0abc')
+  assert.equal(normalizePostUrl('https://m.facebook.com/permalink.php?story_fbid=123&id=327206857146318&ref=z'), 'https://www.facebook.com/permalink.php?story_fbid=123&id=327206857146318')
+  assert.equal(normalizePostUrl('https://www.facebook.com/photo/?fbid=99&set=a.1'), 'https://www.facebook.com/photo/?fbid=99&set=a.1')
+  assert.equal(normalizePostUrl(''), null)
+  for (const bad of ['http://facebook.com/x/posts/1', 'https://evil.com/posts/1', 'https://www.facebook.com/', 'https://www.facebook.com/marketplace/item/1234567/', 'javascript:alert(1)', 'https://user:p@facebook.com/x'])
+    assert.equal(normalizePostUrl(bad), undefined, bad)
+})

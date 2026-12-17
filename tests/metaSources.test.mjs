@@ -87,9 +87,19 @@ test('Enlaces del catálogo (M5): ningún enlace que lleve al perfil; Marketplac
   assert.deepEqual(l.map((x) => x.label), ['Ver en Marketplace', 'Enlace del catálogo'])
 })
 
+import { buildDuplicateIndex as _bdi } from '../src/lib/metaSources.js'
+const buildDuplicateIndex = _bdi
+
 test('Posibles duplicados: mismo nombre (sin tildes ni emojis) en otra publicación o en la tienda', () => {
   assert.equal(nameKey('📚 Pequeñas Aventuras: La Granja!'), 'pequenas aventuras la granja')
-  const index = new Map([[nameKey('Pequeñas Aventuras: La granja'), { candidates: [{ id: 'a', source_item_id: 'p1' }, { id: 'b', source_item_id: 'p2' }], products: [] }], [nameKey('Peluche oso'), { candidates: [{ id: 'c', source_item_id: 'p3' }], products: ['Peluche Oso'] }]])
+  const index = buildDuplicateIndex(
+    [
+      { id: 'a', name: 'Pequeñas Aventuras: La granja', source_item_id: 'p1' },
+      { id: 'b', name: '📚 pequeñas aventuras la granja', source_item_id: 'p2' },
+      { id: 'c', name: 'Peluche oso', source_item_id: 'p3' },
+    ],
+    [{ name: 'Peluche Oso' }],
+  )
   assert.deepEqual(duplicateInfo(index, { id: 'a', source_item_id: 'p1', name: 'PEQUEÑAS AVENTURAS: LA GRANJA' }), { otherCandidates: 1, inStore: false, key: 'pequenas aventuras la granja', name: 'PEQUEÑAS AVENTURAS: LA GRANJA' })
   assert.deepEqual(duplicateInfo(index, { id: 'c', source_item_id: 'p3', name: 'Peluche oso' }), { otherCandidates: 0, inStore: true, key: 'peluche oso', name: 'Peluche oso' })
   // V7-M5b: ya decidido (descartada o confirmada) → sin aviso
@@ -186,13 +196,13 @@ test('Ficha recomendada: más datos, luego más fotos, luego la más reciente; �
   assert.equal(keepTargetFor(group, 'a'), 'b', 'la confirmada manda')
 })
 
-test('Enlaces de la ficha: publicación, Marketplace y «Ver publicación» de la publicación descartada como duplicado', () => {
+test('Enlaces de la ficha: publicación, Marketplace y «Ver en Facebook» de la publicación descartada como duplicado', () => {
   assert.deepEqual(fichaLinks({ source: 'post', permalink: 'https://facebook.com/p/1', marketplace_url: 'https://www.facebook.com/marketplace/item/123456/' }), [
-    { href: 'https://facebook.com/p/1', label: 'Ver publicación' },
+    { href: 'https://facebook.com/p/1', label: 'Ver en Facebook' },
     { href: 'https://www.facebook.com/marketplace/item/123456/', label: 'Ver en Marketplace' },
   ])
   assert.deepEqual(fichaLinks({ source: 'catalog', permalink: 'https://facebook.com/' }, { posts: ['https://facebook.com/p/9'], marketplace: ['https://www.facebook.com/marketplace/item/777777/'] }), [
-    { href: 'https://facebook.com/p/9', label: 'Ver publicación' },
+    { href: 'https://facebook.com/p/9', label: 'Ver en Facebook' },
     { href: 'https://www.facebook.com/marketplace/item/777777/', label: 'Ver en Marketplace' },
   ])
   assert.deepEqual(fichaLinks({ source: 'catalog', permalink: 'https://facebook.com/' }), [])
@@ -204,4 +214,56 @@ test('Punto 4: «Varios productos» confirmado a mano manda sobre lo detectado',
   assert.equal(structureOf({ structure_override: 'multi', candidate_count: 1 }), 'multi')
   assert.equal(structureOf({ structure_override: null, candidate_count: 2 }), 'multi')
   assert.equal(structureOf({ candidate_count: 0 }), 'none')
+})
+
+// ---------------------------------------------------------------------------
+// V7-M5c (aprobación de M5b)
+// ---------------------------------------------------------------------------
+import { matchKeys, storeStatusOf, itemStoreStatus, autoPostLinks } from '../src/lib/metaSources.js'
+
+test('Punto 3: «Cuentos de la Granja» con distintos finales se agrupa como un solo producto (las 5 fichas)', () => {
+  const rows = [
+    { id: 'p', name: 'Cuentos de la Granja – Cuentos clásicos', source: 'post', source_item_id: 'P1', status: 'incomplete' },
+    { id: 'k1', name: 'Cuentos de la Granja ✨🐑', source: 'catalog', source_item_id: 'K1', status: 'ready' },
+    { id: 'k2', name: 'Cuentos de la Granja - cientos clásicos', source: 'catalog', source_item_id: 'K2', status: 'ready' },
+    { id: 'k3', name: 'Cuentos de la Granja - Cuentos clásicos', source: 'catalog', source_item_id: 'K3', status: 'ready' },
+    { id: 'k4', name: 'Cuentos de la Granja – Cuentos', source: 'catalog', source_item_id: 'K4', status: 'ready' },
+    { id: 'x', name: 'Cuentos de la Selva', source: 'catalog', source_item_id: 'K5', status: 'ready' },
+    { id: 'c1', name: 'Mi primera biblioteca: Colores', source: 'post', source_item_id: 'P2', status: 'ready' },
+    { id: 'c2', name: 'Mi primera biblioteca: Animales', source: 'catalog', source_item_id: 'K6', status: 'ready' },
+  ]
+  const g = groupDuplicates(rows, { state: 'pending', scope: 'mixed' })
+  assert.equal(g.length, 1, 'los dos puntos no agrupan colecciones distintas')
+  assert.deepEqual(g[0].members.map((m) => m.id).sort(), ['k1', 'k2', 'k3', 'k4', 'p'])
+  assert.equal(g[0].key, 'cuentos de la granja')
+  assert.equal(groupDuplicates(rows, { state: 'pending', q: 'Cuentos de la Granja - cientos clásicos' }).length, 1, '«Ver y decidir» encuentra el grupo')
+})
+
+test('Punto 2: al corregir el nombre (quitar « – Siente y Aprende») la ficha sigue en su grupo', () => {
+  const rows = [
+    { id: 'p', name: 'Aventuras con los personajes de los Cuentos Clásicos', source: 'post', source_item_id: 'P1', status: 'ready' },
+    { id: 'k1', name: 'Aventuras con los personajes de los Cuentos Clásicos – Siente y Aprende', source: 'catalog', source_item_id: 'K1', status: 'ready' },
+    { id: 'k2', name: '📚Aventuras con los personajes de los Cuentos Clásicos – Siente y Aprende📚', source: 'catalog', source_item_id: 'K2', status: 'ready' },
+  ]
+  const g = groupDuplicates(rows, { state: 'pending', scope: 'mixed' })
+  assert.deepEqual(g.map((x) => x.members.length), [3])
+  assert.deepEqual(matchKeys('Libro - azul'), ['libro azul'], 'una parte muy corta antes del guion no se usa para agrupar')
+})
+
+test('Punto 1 y 4: «Ya existe / No existe en la tienda» y «Ver en Facebook» automático para el catálogo', () => {
+  const cands = [
+    { id: 'p', name: 'Cami el Camaleón Colorido - libro troquelado', source: 'post', source_item_id: 'P1', status: 'ready' },
+    { id: 'k', name: 'Cami el Camaleón Colorido - libro troquelado', source: 'catalog', source_item_id: 'K1', status: 'ready' },
+    { id: 'z', name: 'Tren de madera', source: 'catalog', source_item_id: 'K2', status: 'imported', product_id: 'prod1' },
+    { id: 'y', name: 'Oso de peluche grande', source: 'post', source_item_id: 'P2', status: 'ready' },
+  ]
+  const index = buildDuplicateIndex(cands, [{ name: 'Tren de madera' }, { name: 'Oso de peluche grande' }], [{ id: 'P1', permalink: 'https://www.facebook.com/327206857146318/posts/1' }])
+  assert.equal(storeStatusOf(index, cands[0]), 'missing')
+  assert.equal(storeStatusOf(index, cands[2]), 'imported')
+  assert.equal(storeStatusOf(index, cands[3]), 'same_name')
+  assert.equal(storeStatusOf(index, { ...cands[2], product_id: null }), 'same_name', 'producto borrado pero hay otro con ese nombre')
+  assert.deepEqual(itemStoreStatus(index, [cands[0], cands[2]]), { total: 2, inStore: 1, imported: 1 })
+  assert.deepEqual(autoPostLinks(index, [cands[1]]), ['https://www.facebook.com/327206857146318/posts/1'])
+  assert.deepEqual(fichaLinks({ source: 'catalog', permalink: 'https://facebook.com/' }, null, autoPostLinks(index, [cands[1]])), [{ href: 'https://www.facebook.com/327206857146318/posts/1', label: 'Ver en Facebook' }])
+  assert.deepEqual(fichaLinks({ source: 'catalog', post_url: 'https://www.facebook.com/a/posts/9' }, null, ['https://www.facebook.com/b/posts/1']).map((l) => l.label), ['Ver en Facebook', 'Ver en Facebook (2)'], 'el puesto a mano va primero')
 })

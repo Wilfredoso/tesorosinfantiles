@@ -8,7 +8,7 @@ import {
   latestRun, listSourceItems, runFetchLoop, ITEM_FILTERS, SOURCE_TEXT,
   candidatesFor, detectionStats, relevanceStats, runDetectLoop, RELEVANCE_FILTERS, DETECTED_FILTERS,
   STRUCTURE_OPTIONS, CONFIRMED_FILTERS, loadCategories, loadDuplicateIndex, duplicateInfo,
-  MARKETPLACE_FILTERS, runCatalogPhotosLoop, fichaLinks, loadRelatedLinks, loadDuplicateTargets, dupDiscardedCount,
+  MARKETPLACE_FILTERS, runCatalogPhotosLoop, fichaLinks, itemStoreStatus, autoPostLinks, loadRelatedLinks, loadDuplicateTargets, dupDiscardedCount,
 } from '../../../lib/metaSources.js'
 import { CALL_ERRORS, fmt } from './ConnectionPanel.jsx'
 import CandidateList from './CandidateList.jsx'
@@ -70,6 +70,74 @@ function RunSummary({ run, text }) {
 function Thumb({ media }) {
   const first = media?.find((m) => m.src)
   return <SafeImg src={first?.src} className="h-20 w-20 shrink-0 rounded-2xl" label={false} />
+}
+
+// V7-M5c (punto 4) — Enlace «Ver en Facebook» de un producto del catálogo, puesto a mano. Si ya hay uno automático
+// (de la publicación con el mismo producto), solo se ofrece cambiarlo.
+export function PostLink({ item, auto, onSaved }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(item.post_url || '')
+  const [busy, setBusy] = useState(false)
+  const save = async (url) => {
+    setBusy(true)
+    try {
+      await metaCandidates({ action: 'post-link', itemId: item.id, url })
+      toast.success(url ? 'Enlace de la publicación guardado' : 'Enlace quitado')
+      setEditing(false)
+      await onSaved?.()
+    } catch (e) {
+      toast.error(e.message || 'No se pudo guardar')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (editing)
+    return (
+      <form
+        className="mt-2 flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save(value.trim() || null)
+        }}
+      >
+        <label className="min-w-[16rem] flex-1">
+          <span className="sr-only">Enlace de la publicación en Facebook</span>
+          <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://www.facebook.com/…/posts/…" className="input-field py-1.5 text-sm" data-testid="fb-post-input" />
+        </label>
+        <button type="submit" disabled={busy} className="btn-primary px-3 py-1.5 text-sm" data-testid="fb-post-save">
+          Guardar
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="btn-secondary px-3 py-1.5 text-sm">
+          Cancelar
+        </button>
+      </form>
+    )
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+      {item.post_url ? (
+        <>
+          <span className="text-ink/55">Enlace de la publicación puesto a mano</span>
+          <button type="button" onClick={() => setEditing(true)} className="text-ink/55 hover:underline">
+            Cambiar
+          </button>
+          <button type="button" onClick={() => save(null)} disabled={busy} className="text-ink/55 hover:underline">
+            Quitar
+          </button>
+        </>
+      ) : auto ? (
+        <button type="button" onClick={() => setEditing(true)} className="text-ink/55 hover:underline" title="El enlace se tomó de la publicación con el mismo producto">
+          Enlace tomado de la publicación del mismo producto · Cambiar
+        </button>
+      ) : (
+        <>
+          <span className="text-ink/45">Sin enlace a la publicación</span>
+          <button type="button" onClick={() => setEditing(true)} className="font-semibold text-ink/60 hover:underline" data-testid="fb-post-add">
+            + Agregar enlace de la publicación
+          </button>
+        </>
+      )}
+    </div>
+  )
 }
 
 // V7-M5 — Enlace de Marketplace agregado a mano (Meta no lo entrega por la API)
@@ -172,10 +240,12 @@ export function StructureControl({ item, onStructure }) {
 }
 
 // V7-M5b: también se usa en «Posibles duplicados». related = enlaces que vienen de fichas descartadas como duplicado.
-export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false }) {
+export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false, dupIndex = null }) {
   const [open, setOpen] = useState(defaultOpen)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
-  const links = fichaLinks(item, related).filter((l) => !(source === 'post' && l.href === item.permalink))
+  // V7-M5c: «Ver en Facebook» del catálogo = enlace a mano, o el de la publicación con el mismo producto (punto 4)
+  const links = fichaLinks(item, related, source === 'catalog' ? autoPostLinks(dupIndex, candidates) : []).filter((l) => !(source === 'post' && l.href === item.permalink))
+  const store = dupIndex ? itemStoreStatus(dupIndex, candidates) : null // punto 1
   const others = (item.media || []).length - photos.length
   const isNew = since && item.first_seen >= since
   const isChanged = since && !isNew && item.last_changed >= since
@@ -196,6 +266,19 @@ export function ItemRow({ item, source, since, candidates, onOverride, onStructu
               <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${item.candidate_count > 1 ? 'bg-navy-500 text-white' : item.candidate_count === 1 ? 'bg-ink/10 text-ink/80' : 'bg-ink/5 text-ink/50'}`} data-testid="fb-item-count">
                 <PackageSearch size={12} aria-hidden="true" />
                 {item.candidate_count === 0 ? 'Sin productos' : item.candidate_count === 1 ? '1 producto' : `${item.candidate_count} productos`}
+              </span>
+            )}
+            {store && (
+              <span
+                className={`rounded-full px-2 py-0.5 font-bold ${store.inStore === store.total ? 'bg-mint-100 text-[#2B7A5C]' : store.inStore ? 'bg-sun-100 text-ink' : 'bg-ink/5 text-ink/60'}`}
+                title={store.imported < store.inStore ? 'Hay en la tienda un producto con el mismo nombre' : undefined}
+                data-testid="fb-item-store"
+              >
+                {store.inStore === 0
+                  ? 'No existe en la tienda'
+                  : store.total === 1 || store.inStore === store.total
+                    ? `Ya existe en la tienda${store.imported < store.inStore ? ' (mismo nombre)' : ''}`
+                    : `${store.inStore} de ${store.total} ya existen en la tienda`}
               </span>
             )}
             {item.dup_discarded_count > 0 && (
@@ -244,11 +327,6 @@ export function ItemRow({ item, source, since, candidates, onOverride, onStructu
                 <ExternalLink size={14} aria-hidden="true" /> Ver en Facebook
               </a>
             )}
-            {source === 'catalog' && !links.some((l) => l.label === 'Ver publicación') && (
-              <span className="text-xs text-ink/45" title="Meta no entrega por la API el enlace a la publicación del producto. Aparece si descartas por duplicado la publicación de este mismo producto.">
-                Sin enlace a la publicación
-              </span>
-            )}
             {links.map((l) => (
                 <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink/60 hover:text-ink" data-testid="fb-catalog-link">
                   <ExternalLink size={14} aria-hidden="true" /> {l.label}
@@ -257,6 +335,7 @@ export function ItemRow({ item, source, since, candidates, onOverride, onStructu
           </div>
         </div>
       </div>
+      {onReload && source === 'catalog' && <PostLink item={item} auto={links.some((l) => l.label.startsWith('Ver en Facebook'))} onSaved={onReload} />}
       {onReload && <MarketplaceLink item={item} onSaved={onReload} />}
       {source === 'post' && onStructure && item.candidate_count != null && (
         <StructureControl item={item} onStructure={onStructure} />
@@ -934,6 +1013,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
                       dupTargets={dupTargets}
                       onShowDuplicates={onShowDuplicates}
                       defaultOpen={dup === 'discarded'}
+                      dupIndex={dupIndex}
                     />
                   ))}
                 </ul>

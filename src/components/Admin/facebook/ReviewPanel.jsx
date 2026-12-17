@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 import { Search, Pencil, Ban, RotateCcw, ExternalLink, Copy, CheckCircle2, Info, Download, Loader2, CircleStop, HardDrive, AlertTriangle } from 'lucide-react'
 import Spinner from '../../UI/Spinner.jsx'
 import { metaCandidates, metaImport } from '../../../lib/metaApi.js'
-import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, fichaLinks, loadRelatedLinks, loadDuplicateTargets, selectedReadyIds, runImportLoop, storageUsage, formatMB } from '../../../lib/metaSources.js'
+import { REVIEW_FILTERS, CANDIDATE_STATUS, ISSUE_LABELS, listCandidates, reviewCounts, loadCategories, loadDuplicateIndex, duplicateInfo, fichaLinks, autoPostLinks, storeStatusOf, loadRelatedLinks, loadDuplicateTargets, selectedReadyIds, runImportLoop, storageUsage, formatMB } from '../../../lib/metaSources.js'
 import SafeImg from './SafeImg.jsx'
 import CandidateEditor from './CandidateEditor.jsx'
 import { CALL_ERRORS } from './ConnectionPanel.jsx'
@@ -16,12 +16,13 @@ import { CALL_ERRORS } from './ConnectionPanel.jsx'
 const money = (v) => (v == null ? null : `Bs ${Number(v).toFixed(2)}`)
 
 // V7-M5b (punto 6): origen claro (Publicaciones / Catálogo) y enlaces «Ver publicación» y «Ver en Marketplace»
-function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, related, target, onShowDuplicates }) {
+function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, related, target, onShowDuplicates, dupIndex }) {
   const st = c.status === 'discarded' && c.discard_reason === 'duplicate' ? { label: 'Descartada por duplicado', cls: 'bg-ink/10 text-ink/60' } : CANDIDATE_STATUS[c.status] || CANDIDATE_STATUS.needs_review
   const ids = c.photo_ids?.length ? c.photo_ids : c.suggested_photo_ids || []
   const media = item?.media || []
   const thumb = media.find((m) => m.id === ids[0])?.src || media.find((m) => m.src)?.src
-  const links = item ? fichaLinks(item, related) : []
+  const links = item ? fichaLinks(item, related, c.source === 'catalog' ? autoPostLinks(dupIndex, [c]) : []) : []
+  const store = dupIndex ? storeStatusOf(dupIndex, c) : null
   return (
     <li className={`card flex gap-4 p-4 ${c.selected ? 'ring-2 ring-coral-500' : ''}`} data-testid="fb-review-row">
       {c.status === 'ready' && onSelect && (
@@ -113,7 +114,12 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, re
               <ExternalLink size={14} aria-hidden="true" /> {l.label}
             </a>
           ))}
-          {c.source === 'catalog' && !links.some((l) => l.label === 'Ver publicación') && <span className="text-xs text-ink/40">Sin enlace a la publicación</span>}
+          {c.source === 'catalog' && !links.some((l) => l.label.startsWith('Ver en Facebook')) && <span className="text-xs text-ink/40">Sin enlace a la publicación</span>}
+          {store && (
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${store === 'missing' ? 'bg-ink/5 text-ink/60' : 'bg-mint-100 text-[#2B7A5C]'}`} data-testid="fb-review-store">
+              {store === 'missing' ? 'No existe en la tienda' : store === 'imported' ? 'Ya existe en la tienda' : 'Ya existe en la tienda (mismo nombre)'}
+            </span>
+          )}
         </div>
       </div>
     </li>
@@ -382,7 +388,7 @@ export default function ReviewPanel() {
           ) : (
             <ul className="space-y-3">
               {list.rows.map((c) => (
-                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={c.status === 'imported' ? null : duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} onSelect={onSelect} busy={busy || !!importing} related={related.get(c.id)} target={c.duplicate_of ? targets.get(c.duplicate_of) : null} onShowDuplicates={onShowDuplicates} />
+                <Row key={c.id} c={c} item={list.items.get(c.source_item_id)} categoryName={catName(c.category_id)} dup={c.status === 'imported' ? null : duplicateInfo(dupIndex, c)} onEdit={(cand, item) => setEditing({ candidate: cand, item })} onDiscard={onDiscard} onSelect={onSelect} busy={busy || !!importing} related={related.get(c.id)} target={c.duplicate_of ? targets.get(c.duplicate_of) : null} onShowDuplicates={onShowDuplicates} dupIndex={dupIndex} />
               ))}
             </ul>
           )}

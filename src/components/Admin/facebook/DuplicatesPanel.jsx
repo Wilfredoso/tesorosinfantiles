@@ -6,7 +6,7 @@ import Spinner from '../../UI/Spinner.jsx'
 import { metaCandidates } from '../../../lib/metaApi.js'
 import {
   DUP_STATES, DUP_SCOPES, CANDIDATE_STATUS, loadDuplicateGroups, keepTargetFor, loadRelatedLinks, loadCategories,
-  loadDuplicateTargets, runDetectLoop, STRUCTURE_OPTIONS,
+  loadDuplicateTargets, runDetectLoop, STRUCTURE_OPTIONS, loadDuplicateIndex,
 } from '../../../lib/metaSources.js'
 import { CALL_ERRORS } from './ConnectionPanel.jsx'
 import { ItemRow } from './SourceItemsPanel.jsx'
@@ -17,7 +17,7 @@ import CandidateEditor from './CandidateEditor.jsx'
 //   «Confirmar para importar»     → la ficha se queda (publicación confirmada / producto en «Relacionados»)
 //   «Descartar por duplicado»     → va a «Descartados por duplicado» de Publicaciones o de Catálogo
 //   «Quedarme solo con esta»      → confirma esta y descarta por duplicado las demás del grupo
-// Si se elige el producto del catálogo, su ficha muestra «Ver publicación» de la publicación descartada.
+// La ficha del catálogo muestra «Ver en Facebook» de la publicación con el mismo producto (V7-M5c).
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('es-BO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'sin fecha')
 const SOURCE_CLS = { post: 'bg-navy-500 text-white', catalog: 'bg-mint-100 text-[#2B7A5C]' }
@@ -126,6 +126,7 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
   const [targets, setTargets] = useState(new Map())
   const [categories, setCategories] = useState([])
   const [editing, setEditing] = useState(null)
+  const [dupIndex, setDupIndex] = useState(null)
 
   const load = useCallback(async () => {
     setError(null)
@@ -135,6 +136,7 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
       const ids = res.groups.flatMap((g) => g.members.map((m) => m.c.id))
       setRelated(await loadRelatedLinks(ids).catch(() => new Map()))
       setTargets(await loadDuplicateTargets(res.groups.flatMap((g) => g.members.map((m) => m.c.duplicate_of))).catch(() => new Map()))
+      setDupIndex(await loadDuplicateIndex().catch(() => null))
     } catch (e) {
       console.error(e)
       setError(/discard_reason|duplicate_|dup_discarded/.test(e?.message || '') ? 'Falta ejecutar la migración 025_v7_meta_duplicates.sql en Supabase.' : 'No se pudieron cargar los posibles duplicados.')
@@ -211,8 +213,9 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
           <span>
             Aquí se juntan las fichas con el <strong>mismo nombre</strong> que vienen de distintas publicaciones y del catálogo. Compara
             fotos, datos y fecha; la <strong>Recomendada</strong> es la más completa (luego la de más fotos y la más reciente). Al
-            descartar una por duplicado pasa a «Descartados por duplicado» de su pestaña; si te quedas con la del catálogo, su ficha
-            muestra «Ver publicación» de la publicación descartada.
+            descartar una por duplicado pasa a «Descartados por duplicado» de su pestaña. Se agrupan también los nombres que solo
+            difieren después del guion («Cuentos de la Granja – Cuentos clásicos» y «Cuentos de la Granja»). La ficha del catálogo
+            muestra «Ver en Facebook» de la publicación del mismo producto.
           </span>
         </p>
       </section>
@@ -300,6 +303,7 @@ export default function DuplicatesPanel({ initialQuery = '' }) {
                                 onReload={load}
                                 related={related.get(m.c.id)}
                                 dupTargets={targets}
+                                dupIndex={dupIndex}
                               />
                             </ul>
                           )}
