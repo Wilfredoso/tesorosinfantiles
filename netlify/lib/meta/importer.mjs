@@ -90,10 +90,12 @@ export function productFileName(name, n, ext, copy = 1) {
 }
 const MAX_NAME_TRIES = 20
 
-async function storeImage({ repo, fetchImpl, photo, name = '', index = 0 }) {
+async function storeImage({ repo, fetchImpl, photo, name = '', index = 0, verify = false }) {
   const [itemId, mediaId] = photo.key
   const cached = await repo.getMediaImage(itemId, mediaId)
-  if (cached) return { url: cached.public_url, reused: true }
+  // V7-M5e: al volver a importar un producto eliminado se reutilizan las mismas imágenes (no se duplican). Solo si el
+  // archivo ya no está en el Storage (borrado a mano) se vuelve a subir, con el MISMO nombre.
+  if (cached && (!verify || !repo.storageHas || (await repo.storageHas(cached.storage_path)))) return { url: cached.public_url, reused: true }
   let img = null
   try {
     if (!photo.src) throw new ImageError('expired', 'Sin dirección')
@@ -105,6 +107,9 @@ async function storeImage({ repo, fetchImpl, photo, name = '', index = 0 }) {
     img = await downloadImage(fresh, { fetchImpl })
   }
   let row = await repo.getImage(img.sha256) // la misma foto ya copiada (con el nombre del primer producto que la usó)
+  if (row && verify && repo.storageHas && !(await repo.storageHas(row.storage_path))) {
+    await repo.reuploadImage(row.storage_path, img.buf, img.mime)
+  }
   if (!row) {
     let path = null
     for (let copy = 1; copy <= MAX_NAME_TRIES && !path; copy++) {
@@ -138,7 +143,7 @@ async function importOne({ cfg, repo, graph, user, tokens, id, fetchImpl }) {
       return null
     }
     try {
-      return await storeImage({ repo, fetchImpl, photo: p, name: cand.name, index: i })
+      return await storeImage({ repo, fetchImpl, photo: p, name: cand.name, index: i, verify: !!cand.imported_at })
     } catch (e) {
       warnings.push(`Imagen ${i + 1}: ${e instanceof ImageError ? e.message : 'no se pudo copiar'}`)
       return null

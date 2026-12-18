@@ -68,6 +68,8 @@ function world() {
     getMediaImage: async (itemId, mediaId) => { const sha = db.links.get(`${itemId}|${mediaId}`); return sha ? db.images.get(sha) : null },
     getImage: async (sha) => db.images.get(sha) || null,
     uploadImage: async (path, buf) => { if (db.storage.has(path)) return false; db.uploads++; db.storage.set(path, buf); return true },
+    storageHas: async (path) => db.storage.has(path),
+    reuploadImage: async (path, buf) => { db.reuploads = (db.reuploads || 0) + 1; db.storage.set(path, buf) },
     publicUrl: (path) => `https://x.supabase.co/storage/v1/object/public/product-images/${path}`,
     insertImage: async (row) => { if (!db.images.has(row.sha256)) db.images.set(row.sha256, row); return db.images.get(row.sha256) },
     linkMediaImage: async (itemId, mediaId, sha) => db.links.set(`${itemId}|${mediaId}`, sha),
@@ -115,6 +117,28 @@ test('Importar: crea el borrador con SOLO las imágenes elegidas, en su orden; l
   // Repetir no duplica
   const again = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
   assert.deepEqual([again.results[0].already, repo.db.products.length, repo.db.uploads], [true, 2, 2])
+})
+
+test('M5e: producto eliminado en Productos → se vuelve a importar reutilizando las mismas fotos (sin duplicarlas)', async () => {
+  const repo = world()
+  const post = { id: uuid(1), connection_id: 'c1', source: 'post', external_id: 'P_1', media: ['f1', 'f3'].map((id) => ({ id, type: 'photo', src: photoUrl(id) })) }
+  repo.db.items.set(post.id, post)
+  repo.db.cands.set(uuid(11), { id: uuid(11), source_item_id: post.id, status: 'ready', name: 'Cami el Camaleón Colorido', stock: 2, photo_ids: ['f3', 'f1'], description: 'd' })
+  const fetchImpl = fakeFetch({ [photoUrl('f1')]: { body: png(10, 10, 1) }, [photoUrl('f3')]: { body: png(10, 10, 3) } }, [])
+  await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
+  const files = [...repo.db.storage.keys()].sort()
+  // se elimina el producto: la base de datos devuelve la ficha a «Listos para importar» (migración 028)
+  Object.assign(repo.db.cands.get(uuid(11)), { status: 'ready', product_id: null, imported_at: '2026-12-17T10:00:00Z', description: 'Texto corregido' })
+  repo.db.products.length = 0
+  const r = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
+  assert.deepEqual([r.results[0].ok, repo.db.uploads, [...repo.db.storage.keys()].sort()], [true, 2, files], 'ni una foto nueva')
+  assert.equal(repo.db.products[0].images[0], repo.publicUrl(files.find((f) => /01\.png$/.test(f))))
+  // si alguien borró a mano un archivo del Storage, se vuelve a subir con el MISMO nombre
+  repo.db.storage.delete(files[0])
+  Object.assign(repo.db.cands.get(uuid(11)), { status: 'ready', product_id: null })
+  repo.db.products.length = 0
+  const r2 = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
+  assert.deepEqual([r2.results[0].ok, repo.db.uploads, repo.db.reuploads, [...repo.db.storage.keys()].sort()], [true, 2, 1, files])
 })
 
 test('Importar: dirección vencida → se pide la vigente a Meta; foto que falla → importa igual y avisa; ficha no lista → no', async () => {

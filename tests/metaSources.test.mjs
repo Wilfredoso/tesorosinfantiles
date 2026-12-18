@@ -324,3 +324,42 @@ test('Punto 4: quitar emojis conserva los saltos de línea y los párrafos', () 
   assert.ok(hasEmojis(t) && !hasEmojis(stripEmojis(t)))
   assert.equal(stripEmojis(null), null)
 })
+
+// ---------------------------------------------------------------------------
+// V7-M5e (antes de la aprobación final)
+// ---------------------------------------------------------------------------
+import { descriptionMatch, candidateImageKeys, rankByName, scopeOfSources } from '../src/lib/metaSources.js'
+
+test('Punto 1: «Cami el Camaleón» con el nombre en otro orden se agrupa (antes la comparación por palabras no se aplicaba)', () => {
+  const rows = [
+    { id: 'k1', name: 'ƒ Cami el Camaleón Colorido - libro troquelado', source: 'catalog', source_item_id: 'K1', status: 'ready' },
+    { id: 'k2', name: 'ƒ libro Cami el Camaleón Colorido - libro troquelado', source: 'catalog', source_item_id: 'K2', status: 'ready' },
+    { id: 'k3', name: 'Libro troquelado - Cami el Camaleón Colorido ƒ', source: 'catalog', source_item_id: 'K3', status: 'ready' },
+    { id: 'p', name: 'Cami el Camaleón Colorido - libro troquelado', source: 'post', source_item_id: 'P1', status: 'ready' },
+  ]
+  assert.deepEqual(groupDuplicates(rows, { state: 'pending' }).map((g) => g.members.map((m) => m.id).sort()), [['k1', 'k2', 'k3', 'p']])
+})
+
+test('Punto 1: también por descripción y por la misma foto', () => {
+  const desc = 'Sigue un hermoso viaje a través de los colores del arcoíris con este divertido libro de cartón, con páginas troqueladas y encantadoras rimas. Tamaño de 22 x 19 cm, tapa dura en mate, estampado sectorizado, troquelado, 16 páginas en cartón plastificado.'
+  const rows = [
+    { id: 'a', name: 'Cami el camaleón', description: desc, source: 'post', source_item_id: 'P1', status: 'ready' },
+    { id: 'b', name: 'El camaleón Cami colorido troquelado', description: desc + ' Entregas en Cochabamba.', source: 'catalog', source_item_id: 'K1', status: 'ready' },
+    { id: 'c', name: 'Libro de ventanas', description: 'Libro de cartón con ventanas para levantar, 10 páginas, tapa dura y bordes redondeados para los más pequeños de la casa.', source: 'catalog', source_item_id: 'K2', status: 'ready', photo_ids: ['f1'] },
+    { id: 'd', name: 'Animales de la selva', description: 'Otro texto distinto sobre animales de la selva y sus sonidos para aprender jugando.', source: 'post', source_item_id: 'P2', status: 'ready', photo_ids: ['x9'] },
+  ]
+  const images = { byMedia: new Map([['K2|f1', 'sha-1'], ['P2|x9', 'sha-1']]) }
+  assert.deepEqual(candidateImageKeys(images, rows[2]), ['sha-1'])
+  const g = groupDuplicates(rows, { state: 'pending', images }).map((x) => x.members.map((m) => m.id).sort())
+  assert.deepEqual(g.sort(), [['a', 'b'], ['c', 'd']])
+  // la misma plantilla de descripción con títulos distintos de una colección no se junta
+  const t = (n) => new Set(n.split(' '))
+  const tpl = new Set('libro carton ventanas levantar paginas tapa dura bordes redondeados pequenos casa coleccion aventuras ninos aprender'.split(' '))
+  assert.equal(descriptionMatch(tpl, tpl, t('pequenas aventuras granja'), t('pequenas aventuras unicornios')), false)
+})
+
+test('«Agrupar a duplicados»: orden por parecido y filtro que corresponde', () => {
+  const list = [{ name: 'Tren de madera' }, { name: 'Cami el camaleón colorido' }, { name: 'Camaleón' }]
+  assert.equal(rankByName('Cami el Camaleón Colorido - libro troquelado', list)[0].name, 'Cami el camaleón colorido')
+  assert.deepEqual([scopeOfSources(['post', 'catalog']), scopeOfSources(['post']), scopeOfSources(['catalog', 'catalog'])], ['mixed', 'post', 'catalog'])
+})

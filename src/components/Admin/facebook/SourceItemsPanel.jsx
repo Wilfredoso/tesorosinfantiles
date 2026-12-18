@@ -15,6 +15,7 @@ import CandidateList from './CandidateList.jsx'
 import CatalogRulesCard from './CatalogRulesCard.jsx'
 import CandidateEditor from './CandidateEditor.jsx'
 import SafeImg from './SafeImg.jsx'
+import GroupPicker from './GroupPicker.jsx'
 
 // V7-M2 — Pestañas «Publicaciones» y «Catálogo»: leer de Facebook por lotes (se puede detener y continuar)
 // y revisar lo leído con filtros y paginación. No crea ni modifica productos de la tienda.
@@ -240,7 +241,7 @@ export function StructureControl({ item, onStructure }) {
 }
 
 // V7-M5b: también se usa en «Posibles duplicados». related = enlaces que vienen de fichas descartadas como duplicado.
-export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false, dupIndex = null, onEmojis }) {
+export function ItemRow({ item, source, since, candidates, onOverride, onStructure, onEdit, onDiscard, onAdd, duplicates, onReload, related, dupTargets, onShowDuplicates, defaultOpen = false, dupIndex = null, onEmojis, onGroup }) {
   const [open, setOpen] = useState(defaultOpen)
   const photos = (item.media || []).filter((m) => m.type === 'photo')
   // V7-M5c: «Ver en Facebook» del catálogo = enlace a mano, o el de la publicación con el mismo producto (punto 4)
@@ -368,6 +369,7 @@ export function ItemRow({ item, source, since, candidates, onOverride, onStructu
               dupTargets={dupTargets}
               onShowDuplicates={onShowDuplicates}
               onEmojis={onEmojis}
+              onGroup={onGroup}
               unassigned={(item.media || []).filter((m) => m.type === 'photo' && m.id && !(candidates || []).some((c) => c.photo_ids?.includes(m.id))).map((m) => m.id)}
             />
           )}
@@ -411,6 +413,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
   const [dupCount, setDupCount] = useState(0)
   const [related, setRelated] = useState(new Map())
   const [dupTargets, setDupTargets] = useState(new Map())
+  const [grouping, setGrouping] = useState(null) // V7-M5e: ficha para «Agrupar a duplicados»
   const navigate = useNavigate()
 
   const catalogMissing = isCatalog && !status.catalogConfigured
@@ -1026,6 +1029,7 @@ export default function SourceItemsPanel({ source, status, connected }) {
                       defaultOpen={dup === 'discarded'}
                       dupIndex={dupIndex}
                       onEmojis={onEmojis}
+                      onGroup={setGrouping}
                     />
                   ))}
                 </ul>
@@ -1046,6 +1050,17 @@ export default function SourceItemsPanel({ source, status, connected }) {
             </>
           )}
         </section>
+      )}
+      {grouping && (
+        <GroupPicker
+          candidate={grouping}
+          onClose={() => setGrouping(null)}
+          onDone={async () => {
+            setGrouping(null)
+            await refreshAll()
+            loadDupes()
+          }}
+        />
       )}
       {editing && (
         <CandidateEditor

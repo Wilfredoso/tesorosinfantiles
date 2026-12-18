@@ -59,7 +59,9 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    cada publicación (incluidos los agregados a mano). La `026_v7_meta_post_link.sql` (V7 · M5c)
    agrega el enlace «Ver en Facebook» que se puede poner a mano en un producto del catálogo. La
    `027_v7_meta_groups_emojis.sql` (V7 · M5d) fija los grupos de posibles duplicados, agrega «No pertenece a
-   este grupo» y la opción de importar la descripción con o sin emojis. **Ejecútala antes de desplegar.**
+   este grupo» y la opción de importar la descripción con o sin emojis. **Ejecútala antes de desplegar.** La
+   `028_v7_meta_reimport.sql` (V7 · M5e) devuelve a «Listos para importar» la ficha de un producto eliminado en
+   Productos, para volver a importarlo reutilizando sus fotos.
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.

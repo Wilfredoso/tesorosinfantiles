@@ -154,6 +154,17 @@ export function createRepo(db) {
       if (!link) return null
       return must(await db.from('meta_images').select('*').eq('sha256', link.sha256).maybeSingle())
     },
+    // V7-M5e: ¿sigue el archivo en el Storage? (al volver a importar un producto eliminado)
+    storageHas: async (path) => {
+      const i = path.lastIndexOf('/')
+      const { data, error } = await db.storage.from(BUCKET).list(path.slice(0, i), { search: path.slice(i + 1), limit: 10 })
+      if (error) return true // ante la duda, no se vuelve a subir
+      return (data || []).some((f) => f.name === path.slice(i + 1))
+    },
+    reuploadImage: async (path, buf, mime) => {
+      const { error } = await db.storage.from(BUCKET).upload(path, buf, { contentType: mime, upsert: true, cacheControl: '31536000' })
+      if (error) throw new Error(`Storage: ${error.message}`)
+    },
     getImage: async (sha) => must(await db.from('meta_images').select('*').eq('sha256', sha).maybeSingle()),
     // true = subido; false = ya hay un archivo con ese nombre (V7-M5b: el nombre es el del producto, se prueba otro)
     uploadImage: async (path, buf, mime) => {

@@ -23,7 +23,7 @@ import { detectBatch, previewRules, saveRules, setOverrides, overrideByQuery } f
 import { setStructures, confirmStructuresByQuery, saveCandidate, discardCandidates, createCandidate } from '../lib/meta/review.mjs'
 import { setSelection, selectByQuery, setMarketplaceUrl, setPostUrl } from '../lib/meta/importer.mjs'
 import { json, errorResponse } from '../lib/meta/http.mjs'
-import { discardAsDuplicate, confirmDuplicate, restoreDuplicate, pinGroups, excludeFromGroup, includeInGroup, setDescriptionEmojis } from '../lib/meta/duplicates.mjs'
+import { discardAsDuplicate, confirmDuplicate, restoreDuplicate, pinGroups, excludeFromGroup, includeInGroup, setDescriptionEmojis, joinGroup } from '../lib/meta/duplicates.mjs'
 import { randomUUID } from 'node:crypto'
 
 export default async (req) => {
@@ -77,6 +77,8 @@ export default async (req) => {
         return json(200, await excludeFromGroup({ cfg, repo, id: b.id, group: b.group }))
       case 'dup-include':
         return json(200, await includeInGroup({ cfg, repo, id: b.id, group: b.group }))
+      case 'dup-join': // V7-M5e
+        return json(200, await joinGroup({ cfg, repo, id: b.id, group: b.group ?? null, with: b.with || [], newId: randomUUID }))
       case 'candidate-emojis':
         return json(200, await setDescriptionEmojis({ cfg, repo, id: b.id, value: b.value }))
       default:

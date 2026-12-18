@@ -132,3 +132,27 @@ test('M5d: la descripción detectada conserva emojis, viñetas sueltas y párraf
   const lines = 'Título ✨\n\n💖Línea uno.\n💖Línea dos\n\nEntregas en Cochabamba'.split('\n').map(classifyLine)
   assert.equal(buildDescription(lines, (l) => l.type !== 'delivery'), 'Título ✨\n\n💖Línea uno.\n💖Línea dos')
 })
+
+import { joinGroup } from '../netlify/lib/meta/duplicates.mjs'
+test('M5e: «Agrupar a duplicados» → entrar a un grupo o crear uno con otra ficha', async () => {
+  const repo = repoWith(
+    [
+      { id: id(51), source_item_id: POST.id, source: 'post', status: 'ready', name: 'Cami', dup_excluded: [id(90)], duplicate_resolved_at: 'x' },
+      { id: id(52), source_item_id: CAT.id, source: 'catalog', status: 'ready', name: 'Libro troquelado', dup_excluded: [] },
+      { id: id(53), source_item_id: POST2.id, source: 'post', status: 'ready', name: 'Otro', dup_group_id: id(91), dup_excluded: [] },
+      { id: id(54), source_item_id: POST.id, source: 'post', status: 'ready', name: 'Misma publicación', dup_excluded: [] },
+    ],
+    [POST, CAT, POST2],
+  )
+  repo.candidatesDupInfo = async (ids) => ids.map((x) => repo.db.cands.get(x)).filter(Boolean)
+  // entrar a un grupo existente (aunque antes se la hubiera sacado de él)
+  const a = await joinGroup({ cfg, repo, id: id(51), group: id(90), newId: () => id(99) })
+  assert.deepEqual([a.group, repo.db.cands.get(id(51)).dup_group_id, repo.db.cands.get(id(51)).dup_excluded, repo.db.cands.get(id(51)).duplicate_resolved_at], [id(90), id(90), [], null])
+  // crear un grupo nuevo con otra ficha
+  const b = await joinGroup({ cfg, repo, id: id(52), with: [id(51)], newId: () => id(99) })
+  assert.deepEqual([b.group, repo.db.cands.get(id(52)).dup_group_id], [id(90), id(90)], 'la otra ficha ya tenía grupo: se usa ese')
+  const c = await joinGroup({ cfg, repo, id: id(52), with: [id(53)], newId: () => id(99) })
+  assert.equal(c.group, id(91))
+  await assert.rejects(joinGroup({ cfg, repo, id: id(51), with: [id(54)], newId: () => id(99) }), (e) => e.status === 400, 'no con una ficha de la misma publicación')
+  await assert.rejects(joinGroup({ cfg, repo, id: id(51), newId: () => id(99) }), (e) => e.status === 400)
+})

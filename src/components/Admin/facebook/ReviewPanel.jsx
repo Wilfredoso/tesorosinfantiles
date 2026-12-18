@@ -59,6 +59,11 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, re
             ))}
           </ul>
         )}
+        {c.status !== 'imported' && c.imported_at && (
+          <p className="text-xs font-semibold text-navy-500" data-testid="fb-reimport">
+            Se importó el {new Date(c.imported_at).toLocaleDateString('es-BO')} y luego se eliminó de Productos: corrígela si hace falta y vuelve a importarla. Sus fotos ya copiadas se reutilizan (no se duplican).
+          </p>
+        )}
         {c.status === 'imported' && (
           <p className="flex flex-wrap items-center gap-x-2 text-xs font-semibold text-navy-500" data-testid="fb-imported">
             {c.product_id ? (
@@ -69,7 +74,7 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, re
                 </Link>
               </>
             ) : (
-              <>El producto se eliminó en la tienda: puedes volver a importarlo desde «Listos para importar».</>
+              <>El producto se eliminó en la tienda. Ejecuta la migración 028 para que vuelva a «Listos para importar».</>
             )}
           </p>
         )}

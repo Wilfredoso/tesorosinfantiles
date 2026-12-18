@@ -147,7 +147,7 @@ export async function candidatesFor(itemIds, client = supabase) {
   if (!itemIds.length) return map
   const { data, error } = await client
     .from('meta_candidates')
-    .select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id,dup_group_id,dup_excluded,description_emojis`)
+    .select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id,dup_group_id,dup_excluded,description_emojis,imported_at`)
     .in('source_item_id', itemIds)
     .order('ordinal', { ascending: true })
   if (error) throw error
@@ -308,8 +308,9 @@ export function nameTokens(name) {
   ]
 }
 export function similarTokens(a, b) {
-  if (!a.length || !b.length) return false
-  const sb = b instanceof Set ? b : new Set(b)
+  // V7-M5e: «b» puede ser un Set (sin .length): antes eso hacía que la comparación por palabras nunca se aplicara al agrupar
+  const sb = b instanceof Set ? b : new Set(b || [])
+  if (!a?.length || !sb.size) return false
   let shared = 0
   for (const w of a) if (sb.has(w)) shared++
   const min = Math.min(a.length, sb.size)
@@ -320,7 +321,27 @@ export const similarNames = (x, y) => similarTokens(nameTokens(x), nameTokens(y)
 
 // Une en grupos (unión-búsqueda). V7-M5d: respeta los grupos fijados (pin) y las fichas sacadas a mano (excl):
 // dos grupos fijados distintos nunca se juntan y una ficha sacada de un grupo no vuelve a entrar en él.
-export function clusterNodes(nodes, { nameOf, pinOf = () => null, exclOf = () => [] }) {
+// V7-M5e (punto 1): además del nombre, la descripción y las fotos.
+//   · Descripción casi idéntica (≥ 90 % de palabras en común, 15 o más palabras), o parecida (≥ 70 %) con 2 palabras
+//     del nombre en común, siempre que el nombre más corto esté contenido en el otro («Cami el camaleón» y
+//     «El camaleón Cami colorido troquelado»).
+//   · La misma foto (huella SHA-256): solo se conoce para las fotos ya copiadas al Storage (productos importados).
+const DESC_MAX_CHARS = 1500
+export function descriptionMatch(da, db, na, nb) {
+  if (da.size < 8 || db.size < 8) return false
+  let inter = 0
+  for (const w of da) if (db.has(w)) inter++
+  const jac = inter / (da.size + db.size - inter)
+  let shared = 0
+  for (const w of na) if (nb.has(w)) shared++
+  const nameShare = Math.min(na.size, nb.size) ? shared / Math.min(na.size, nb.size) : 0
+  // Con la misma plantilla de texto, dos títulos de una colección («… la granja» / «… unicornios») tienen cada uno una
+  // palabra propia: no se juntan. Solo si uno de los nombres está contenido en el otro.
+  const contained = shared === Math.min(na.size, nb.size)
+  return (jac >= 0.9 && da.size >= 15 && db.size >= 15 && nameShare >= 0.5 && contained) || (jac >= 0.7 && shared >= 2 && nameShare >= 0.75 && contained)
+}
+
+export function clusterNodes(nodes, { nameOf, pinOf = () => null, exclOf = () => [], descOf = null, imagesOf = null }) {
   const parent = nodes.map((_, i) => i)
   const meta = nodes.map((n) => ({ pins: new Set(pinOf(n) ? [pinOf(n)] : []), excl: new Set(exclOf(n) || []) }))
   const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])))
@@ -351,7 +372,12 @@ export function clusterNodes(nodes, { nameOf, pinOf = () => null, exclOf = () =>
       else firstByKey.set(k, i)
     }),
   )
-  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) if (find(i) !== find(j) && similarTokens(toks[i], sets[j])) union(i, j)
+  const descs = nodes.map((n) => new Set(descOf ? nameTokens(String(descOf(n) ?? '').slice(0, DESC_MAX_CHARS)) : []))
+  const imgs = nodes.map((n) => new Set(imagesOf ? imagesOf(n) || [] : []))
+  const shareImage = (i, j) => imgs[i].size > 0 && [...imgs[i]].some((x) => imgs[j].has(x))
+  for (let i = 0; i < nodes.length; i++)
+    for (let j = i + 1; j < nodes.length; j++)
+      if (find(i) !== find(j) && (similarTokens(toks[i], sets[j]) || shareImage(i, j) || descriptionMatch(descs[i], descs[j], sets[i], sets[j]))) union(i, j)
   const groups = new Map()
   nodes.forEach((n, i) => {
     const r = find(i)
@@ -363,11 +389,42 @@ export function clusterNodes(nodes, { nameOf, pinOf = () => null, exclOf = () =>
 export const clusterByKeys = (nodes, keysOf) => clusterNodes(nodes, { nameOf: (n) => n.name, keysOf })
 
 // Índice: ficha → su grupo (otras fichas con el mismo producto y productos de la tienda con ese nombre)
-export function buildDuplicateIndex(cands, products = [], postItems = []) {
+// Huellas de las fotos ya copiadas: (publicación|foto) → sha y dirección pública → sha
+export async function loadImageIndex(client = supabase) {
+  const byMedia = new Map()
+  const byUrl = new Map()
+  try {
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await client.from('meta_media_images').select('source_item_id,media_id,sha256').order('sha256').range(from, from + 999)
+      if (error) throw error
+      ;(data || []).forEach((r) => byMedia.set(`${r.source_item_id}|${r.media_id}`, r.sha256))
+      if (!data || data.length < 1000) break
+    }
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await client.from('meta_images').select('sha256,public_url').order('sha256').range(from, from + 999)
+      if (error) throw error
+      ;(data || []).forEach((r) => byUrl.set(r.public_url, r.sha256))
+      if (!data || data.length < 1000) break
+    }
+  } catch {
+    // sin la 024 o sin permiso: se compara sin fotos
+  }
+  return { byMedia, byUrl }
+}
+export const candidateImageKeys = (images, c) => (c?.photo_ids || []).map((pid) => images?.byMedia?.get(`${c.source_item_id}|${pid}`)).filter(Boolean)
+export const productImageKeys = (images, p) => (p?.images || []).map((u) => images?.byUrl?.get(u)).filter(Boolean)
+
+export function buildDuplicateIndex(cands, products = [], postItems = [], images = null) {
   const nodes = [...(cands || []).map((c) => ({ t: 'c', v: c })), ...(products || []).map((p) => ({ t: 'p', v: p }))]
   const byCand = new Map()
   const byKey = new Map()
-  for (const g of clusterNodes(nodes, { nameOf: (n) => n.v.name, pinOf: (n) => (n.t === 'c' ? n.v.dup_group_id : null), exclOf: (n) => (n.t === 'c' ? n.v.dup_excluded : []) })) {
+  for (const g of clusterNodes(nodes, {
+    nameOf: (n) => n.v.name,
+    pinOf: (n) => (n.t === 'c' ? n.v.dup_group_id : null),
+    exclOf: (n) => (n.t === 'c' ? n.v.dup_excluded : []),
+    descOf: (n) => n.v.description,
+    imagesOf: (n) => (n.t === 'c' ? candidateImageKeys(images, n.v) : productImageKeys(images, n.v)),
+  })) {
     const cluster = { candidates: g.filter((n) => n.t === 'c').map((n) => n.v), products: g.filter((n) => n.t === 'p').map((n) => n.v.name) }
     g.forEach((n) => {
       if (n.t === 'c') byCand.set(n.v.id, cluster)
@@ -385,12 +442,12 @@ function clusterOf(index, cand) {
 export async function loadDuplicateIndex(client = supabase) {
   const cands = []
   for (let from = 0; from < 20000; from += 1000) {
-    const { data, error } = await client.from('meta_candidates').select('id,name,source_item_id,source,status,dup_group_id,dup_excluded').neq('status', 'discarded').order('id').range(from, from + 999)
+    const { data, error } = await client.from('meta_candidates').select('id,name,description,photo_ids,source_item_id,source,status,dup_group_id,dup_excluded').neq('status', 'discarded').order('id').range(from, from + 999)
     if (error) throw error
     cands.push(...(data || []))
     if (!data || data.length < 1000) break
   }
-  const { data: prods, error: e2 } = await client.from('products').select('id,name')
+  const { data: prods, error: e2 } = await client.from('products').select('id,name,description,images')
   if (e2) throw e2
   const posts = []
   for (let from = 0; from < 20000; from += 1000) {
@@ -399,7 +456,7 @@ export async function loadDuplicateIndex(client = supabase) {
     posts.push(...(data || []))
     if (!data || data.length < 1000) break
   }
-  return buildDuplicateIndex(cands, prods || [], posts)
+  return buildDuplicateIndex(cands, prods || [], posts, await loadImageIndex(client))
 }
 
 export function duplicateInfo(index, cand) {
@@ -453,14 +510,14 @@ export const DUP_SCOPES = [
 export const DUP_PAGE_SIZE = 6
 export const SOURCE_LABEL = { post: 'Publicación', catalog: 'Catálogo' }
 
-const DUP_LIGHT = 'id,name,source,source_item_id,status,discard_reason,duplicate_of,duplicate_resolved_at,dup_group_id,dup_excluded'
+const DUP_LIGHT = 'id,name,description,photo_ids,source,source_item_id,status,discard_reason,duplicate_of,duplicate_resolved_at,dup_group_id,dup_excluded'
 
 // Arma los grupos a partir de filas livianas (función pura: se prueba sin base de datos)
-export function groupDuplicates(rows, { scope = 'all', state = 'pending', q = '' } = {}) {
+export function groupDuplicates(rows, { scope = 'all', state = 'pending', q = '', images = null } = {}) {
   const usable = (rows || []).filter((r) => !(r.status === 'discarded' && r.discard_reason !== 'duplicate') && matchKeys(r.name).length)
   const qk = nameKey(q)
   const groups = []
-  for (const members of clusterNodes(usable, { nameOf: (r) => r.name, pinOf: (r) => r.dup_group_id, exclOf: (r) => r.dup_excluded })) {
+  for (const members of clusterNodes(usable, { nameOf: (r) => r.name, pinOf: (r) => r.dup_group_id, exclOf: (r) => r.dup_excluded, descOf: (r) => r.description, imagesOf: (r) => candidateImageKeys(images, r) })) {
     if (new Set(members.map((m) => m.source_item_id)).size < 2) continue // mismo nombre dentro de la misma publicación: no es duplicado
     const active = members.filter((m) => m.status !== 'discarded')
     const pending = active.length >= 2 && active.some((m) => !m.duplicate_resolved_at && m.status !== 'imported')
@@ -527,9 +584,10 @@ const ITEM_FIELDS_DUP = 'id,source,external_id,permalink,message,created_time,fi
 
 export async function loadDuplicateGroups({ scope = 'all', state = 'pending', q = '', page = 1, pageSize = DUP_PAGE_SIZE } = {}, client = supabase) {
   const light = await allLight(client)
-  const all = groupDuplicates(light, { scope, state: 'pending' })
-  const done = groupDuplicates(light, { scope, state: 'done' })
-  const list = groupDuplicates(light, { scope, state, q })
+  const images = await loadImageIndex(client)
+  const all = groupDuplicates(light, { scope, state: 'pending', images })
+  const done = groupDuplicates(light, { scope, state: 'done', images })
+  const list = groupDuplicates(light, { scope, state, q, images })
   const pages = Math.max(1, Math.ceil(list.length / pageSize))
   const slice = list.slice((Math.max(1, page) - 1) * pageSize, Math.max(1, page) * pageSize)
   const ids = slice.flatMap((g) => g.members.map((m) => m.id))
@@ -572,6 +630,40 @@ export async function loadDuplicateGroups({ scope = 'all', state = 'pending', q 
     .filter((g) => g.members.some((m) => !m.dup_group_id && !(g.groupId && (m.dup_excluded || []).includes(g.groupId))))
     .map((g) => g.members.filter((m) => !(g.groupId && (m.dup_excluded || []).includes(g.groupId))).map((m) => m.id))
   return { groups, count: list.length, pages, totals: { pending: all.length, done: done.length }, toPin }
+}
+
+// V7-M5e — Datos para «Agrupar a duplicados»: los grupos ya encontrados (por decidir y resueltos) y las fichas sueltas
+export function scopeOfSources(sources) {
+  const s = new Set(sources)
+  return s.has('post') && s.has('catalog') ? 'mixed' : s.has('catalog') ? 'catalog' : 'post'
+}
+export const SCOPE_LABEL = { mixed: 'Entre publicaciones y catálogo', post: 'Solo publicaciones', catalog: 'Solo catálogo' }
+export async function loadGroupPicker(cand, client = supabase) {
+  const light = await allLight(client)
+  const images = await loadImageIndex(client)
+  const groups = [...groupDuplicates(light, { state: 'pending', images }), ...groupDuplicates(light, { state: 'done', images })].map((g) => ({
+    key: g.key,
+    groupId: g.groupId,
+    name: g.members[0]?.name || g.key,
+    names: [...new Set(g.members.map((m) => m.name))].slice(0, 4),
+    memberIds: g.members.map((m) => m.id),
+    count: g.members.length,
+    sources: g.sources,
+    scope: scopeOfSources(g.sources),
+    hasCand: g.members.some((m) => m.id === cand.id),
+  }))
+  const grouped = new Set(groups.flatMap((g) => g.memberIds))
+  const singles = light.filter((r) => r.id !== cand.id && r.source_item_id !== cand.source_item_id && r.status !== 'discarded' && !grouped.has(r.id) && r.name)
+  return { groups, singles }
+}
+// Orden por parecido con la ficha (para sugerir primero lo más probable)
+export function rankByName(name, list, nameOf = (x) => x.name) {
+  const t = new Set(nameTokens(name))
+  const score = (x) => {
+    const o = nameTokens(nameOf(x))
+    return o.filter((w) => t.has(w)).length / Math.max(1, Math.min(o.length, t.size))
+  }
+  return [...list].map((x) => ({ x, s: score(x) })).sort((a, b) => b.s - a.s).map((e) => e.x)
 }
 
 // Ficha a la que apunta «Descartar por duplicado»: la confirmada del grupo, o la recomendada

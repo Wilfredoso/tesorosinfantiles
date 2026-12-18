@@ -157,3 +157,24 @@ export async function setDescriptionEmojis({ cfg, repo, id, value, now = Date.no
   const candidate = await repo.updateCandidate(cand.id, { description_emojis: value, updated_at: iso(now) })
   return { candidate }
 }
+
+// ---------------------------------------------------------------------------
+// V7-M5e (punto 1) — «Agrupar a duplicados» desde Publicaciones o Catálogo:
+//   group → la ficha entra en un grupo ya encontrado;   with → crea un grupo con otra(s) ficha(s) (o entra en el suyo).
+// El filtro (Entre publicaciones y catálogo / Solo publicaciones / Solo catálogo) sale solo del origen de las fichas.
+// ---------------------------------------------------------------------------
+export async function joinGroup({ cfg, repo, id, group = null, with: withIds = [], newId, now = Date.now() }) {
+  const c = await activeConnection(repo, cfg)
+  const cand = await ownCandidate(repo, c, id)
+  if (group !== null && !isUuid(group)) throw new HttpError(400, 'bad_request', 'Grupo no válido')
+  const others = [...new Set((Array.isArray(withIds) ? withIds : []).filter((x) => isUuid(x) && x !== cand.id))].slice(0, MAX_GROUP_SIZE)
+  if (!group && !others.length) throw new HttpError(400, 'bad_request', 'Elige un grupo o una ficha para agrupar')
+  const rows = others.length ? (await repo.candidatesDupInfo(others)).filter((r) => !r.connection_id || r.connection_id === c.id) : []
+  if (others.length && rows.length !== others.length) throw new HttpError(404, 'not_found', 'Alguna ficha ya no existe')
+  if (rows.some((r) => r.source_item_id === cand.source_item_id)) throw new HttpError(400, 'bad_request', 'Elige una ficha de otra publicación o del catálogo')
+  const target = group || rows.find((r) => r.dup_group_id)?.dup_group_id || newId()
+  const patch = (r) => ({ dup_group_id: target, dup_excluded: (r.dup_excluded || []).filter((g) => g !== target), updated_at: iso(now) })
+  await repo.updateCandidate(cand.id, { ...patch(cand), duplicate_resolved_at: null, duplicate_resolved_by: null })
+  for (const r of rows) if (r.dup_group_id !== target) await repo.updateCandidate(r.id, patch(r))
+  return { group: target, joined: 1 + rows.filter((r) => r.dup_group_id !== target).length }
+}

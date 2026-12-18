@@ -29,7 +29,8 @@ function PhotoStrip({ ids, media, label }) {
 
 // V7-M5b — «Posible duplicado» abre la pestaña de duplicados; «Descartada por duplicado de …» con Restaurar.
 // V7-M5d: «Descripción: Con emojis / Sin emojis» en cada ficha (onEmojis).
-export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates, dupTargets, onShowDuplicates, onEmojis }) {
+// V7-M5e: «Agrupar a duplicados» (onGroup) en cada ficha; una ficha importada cuyo producto se eliminó vuelve a ser editable.
+export default function CandidateList({ candidates, media, unassigned = [], onEdit, onDiscard, onAdd, duplicates, dupTargets, onShowDuplicates, onEmojis, onGroup }) {
   if (!candidates) return null
   const addButton = onAdd && (
     <button type="button" onClick={onAdd} className="inline-flex items-center gap-1 text-sm font-semibold text-coral-700 hover:underline" data-testid="fb-candidate-add">
@@ -136,19 +137,29 @@ export default function CandidateList({ candidates, media, unassigned = [], onEd
               )}
               <PhotoStrip ids={c.photo_ids} media={media} label="Fotos asignadas" />
               <PhotoStrip ids={c.suggested_photo_ids} media={media} label="Foto sugerida (por orden, a confirmar)" />
-              {(onEdit || onDiscard) && c.status !== 'imported' && (
+              {c.status !== 'imported' && c.imported_at && (
+                <p className="text-[11px] font-semibold text-navy-500" data-testid="fb-reimport-note">
+                  Se importó el {new Date(c.imported_at).toLocaleDateString('es-BO')} y luego se eliminó de Productos: puedes corregirla y volver a importarla (sus fotos ya copiadas se reutilizan).
+                </p>
+              )}
+              {(onEdit || onDiscard || onGroup) && (
                 <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-ink/5 pt-2 text-sm">
-                  {onEdit && c.status !== 'discarded' && (
+                  {onEdit && c.status !== 'discarded' && !(c.status === 'imported' && c.product_id) && (
                     <button type="button" onClick={() => onEdit(c)} className="inline-flex items-center gap-1 font-semibold text-coral-700 hover:underline" data-testid="fb-candidate-edit">
                       <Pencil size={14} aria-hidden="true" /> {c.reviewed_at ? 'Editar revisión' : 'Revisar'}
                     </button>
                   )}
-                  {onDiscard && (
+                  {onGroup && c.status !== 'discarded' && (
+                    <button type="button" onClick={() => onGroup(c)} className="inline-flex items-center gap-1 text-ink/60 hover:underline" data-testid="fb-candidate-group">
+                      <Copy size={14} aria-hidden="true" /> Agrupar a duplicados
+                    </button>
+                  )}
+                  {onDiscard && !(c.status === 'imported' && c.product_id) && (
                     <button type="button" onClick={() => onDiscard(c, c.status !== 'discarded')} className="inline-flex items-center gap-1 text-ink/60 hover:underline" data-testid="fb-candidate-discard">
                       {c.status === 'discarded' ? <RotateCcw size={14} aria-hidden="true" /> : <Ban size={14} aria-hidden="true" />} {c.status === 'discarded' ? 'Restaurar' : 'Descartar'}
                     </button>
                   )}
-                  {onEmojis && c.status !== 'discarded' && (
+                  {onEmojis && c.status !== 'discarded' && !(c.status === 'imported' && c.product_id) && (
                     <span className="ml-auto inline-flex items-center gap-1 text-xs" role="group" aria-label={`Emojis en la descripción de ${c.name || 'este producto'}`} data-testid="fb-candidate-emojis">
                       <span className="text-ink/50">Descripción:</span>
                       {[
