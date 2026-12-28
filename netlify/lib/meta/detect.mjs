@@ -88,7 +88,25 @@ export function parsePrices(text) {
   return out
 }
 
-// Edad mínima o rango → grupos de la tienda. «desde 18 meses», «2 años en adelante», «3-4 años», «edad mínima: 2 años»
+// V7 · FASE 1: edad mínima y máxima en meses. «desde 18 meses» → { min: 18, max: null } · «3-4 años» → { min: 36, max: 48 }
+// «0 a 12 meses» → { min: 0, max: 12 }. Sin edad → null.
+export function parseAgeRange(text) {
+  const t = fold(text)
+  const num = (s) => Number(String(s).replace(',', '.'))
+  const months = (v, u) => Math.round(/mes/.test(u) ? v : v * 12)
+  const range = /(\d+(?:[.,]\d+)?)\s*(?:-|a|hasta)\s*(\d+(?:[.,]\d+)?)\s*(meses|anos)/.exec(t)
+  if (range) {
+    const min = months(num(range[1]), range[3])
+    const max = months(num(range[2]), range[3])
+    return min >= 0 && max > min && max <= 216 ? { min, max } : null
+  }
+  const single = /(\d+(?:[.,]\d+)?)\s*(meses|anos|mes|ano)/.exec(t)
+  if (!single) return null
+  const min = months(num(single[1]), single[2])
+  return min >= 0 && min <= 216 ? { min, max: null } : null // «desde X», «X en adelante», «mínima X»: sin límite
+}
+
+// Edad mínima o rango → grupos de la tienda (V3; se conserva como respaldo en age_groups). «desde 18 meses», «2 años en adelante», «3-4 años», «edad mínima: 2 años»
 export function parseAge(text) {
   const t = fold(text)
   const num = (s) => Number(String(s).replace(',', '.'))
@@ -291,6 +309,7 @@ export function detectProducts(item, opts = {}) {
   const shared = {
     description: description.slice(0, 2000) || null,
     age_groups: parseAge(attrs.filter((l) => /edad|meses|a[ñn]os|desde|partir/i.test(l.text)).map((l) => l.text).join(' ')) || [],
+    age: parseAgeRange(attrs.filter((l) => /edad|meses|a[ñn]os|desde|partir/i.test(l.text)).map((l) => l.text).join(' ')),
     // La caja o el estuche manda (un set de libritos de 7 × 7 cm se guarda con la medida de la caja)
     dimensions:
       parseDimensions(attrs.filter((l) => /caja|estuche/i.test(l.text)).map((l) => l.text).join(' ')) ||
@@ -417,6 +436,8 @@ export function detectProducts(item, opts = {}) {
       description: n.detail ? [n.detail, shared.description].filter(Boolean).join('\n').slice(0, 2000) : shared.description,
       price: n.price,
       age_groups: shared.age_groups,
+      min_age_months: shared.age?.min ?? null,
+      max_age_months: shared.age?.max ?? null,
       width_cm: shared.dimensions?.width ?? null,
       length_cm: shared.dimensions?.length ?? null,
       category_hint: shared.category_hint,
@@ -464,6 +485,8 @@ export function detectCatalogProduct(item) {
         description: item?.extra?.description || null,
         price,
         age_groups: parseAge(text) || [],
+        min_age_months: parseAgeRange(text)?.min ?? null,
+        max_age_months: parseAgeRange(text)?.max ?? null,
         width_cm: null,
         length_cm: null,
         category_hint: categoryHint(text),

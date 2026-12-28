@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { X, Save, Loader2, ChevronLeft, ChevronRight, Star, ExternalLink, Images } from 'lucide-react'
-import { AGE_GROUPS } from '../../../lib/ageGroups.js'
+import { productAgeRange, validateAgeRange } from '../../../lib/ageGroups.js'
+import AgeRangeField from '../AgeRangeField.jsx'
 import { MAX_PRODUCT_IMAGES as MAX_IMAGES, USED_DETAILS, DEFAULT_USED_DETAIL } from '../../../lib/productDetails.js'
 import { metaCandidates } from '../../../lib/metaApi.js'
 import { galleryItemsByIds } from '../../../lib/metaSources.js'
@@ -28,7 +29,9 @@ const toForm = (c, categories) => {
     width_cm: c.width_cm ?? '',
     length_cm: c.length_cm ?? '',
     variant: c.variant || '',
-    age_groups: c.age_groups || [],
+    // V7 · FASE 1: edad mínima y máxima en meses (las fichas antiguas se leen desde sus grupos)
+    min_age_months: productAgeRange(c).min,
+    max_age_months: productAgeRange(c).max,
     condition: c.condition === 'Usado' ? 'Usado' : 'Nuevo',
     condition_detail: c.condition_detail || DEFAULT_USED_DETAIL,
     // Imágenes: las asignadas; si no hay, las sugeridas (hay que confirmarlas guardando)
@@ -73,7 +76,6 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
     setForm((f) => ({ ...f, [k]: e.target.value }))
     if (errors[k]) setErrors(({ [k]: _, ...rest }) => rest) // el aviso se va al corregir el campo
   }
-  const toggleAge = (a) => setForm((f) => ({ ...f, age_groups: f.age_groups.includes(a) ? f.age_groups.filter((x) => x !== a) : [...f.age_groups, a] }))
   const togglePhoto = (id, src) => {
     if (src && id.startsWith('g:')) setGallery((m) => new Map(m).set(id, src))
     setForm((f) => {
@@ -98,6 +100,8 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
     e.preventDefault()
     const local = {}
     if (!form.name.trim()) local.name = 'Escribe el nombre del producto'
+    const ageError = validateAgeRange(form.min_age_months, form.max_age_months)
+    if (ageError) local.min_age_months = ageError
     if (Object.keys(local).length) return setErrors(local)
     setSaving(true)
     try {
@@ -253,22 +257,12 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                 <input id="ce-variant" value={form.variant} onChange={set('variant')} maxLength={200} className="input-field" placeholder="Ej.: Rojo, Azul, Verde" />
                 <p className="mt-1 text-xs text-ink/40">Separa las opciones con comas.</p>
               </div>
-              <div>
-                <span className={label}>Grupo etario</span>
-                <div className="flex flex-wrap gap-2">
-                  {AGE_GROUPS.map((age) => (
-                    <button
-                      key={age}
-                      type="button"
-                      aria-pressed={form.age_groups.includes(age)}
-                      onClick={() => toggleAge(age)}
-                      className={`rounded-full border-2 px-3 py-1.5 text-xs font-semibold transition ${form.age_groups.includes(age) ? 'border-navy-500 bg-navy-500 text-white' : 'border-ink/10 hover:border-navy-500'}`}
-                    >
-                      {age}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <AgeRangeField
+                idPrefix="ce-age"
+                value={{ min: form.min_age_months, max: form.max_age_months }}
+                onChange={(v) => setForm((f) => ({ ...f, min_age_months: v.min, max_age_months: v.max }))}
+                error={errors?.min_age_months || errors?.max_age_months}
+              />
             </section>
 
             <section aria-labelledby="ce-media" className="space-y-4">

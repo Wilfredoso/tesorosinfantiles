@@ -24,7 +24,8 @@ export function normalizeSnapshot(raw) {
   return {
     urlSearch: typeof raw.urlSearch === 'string' ? raw.urlSearch : '',
     search: typeof raw.search === 'string' ? raw.search : '',
-    ages: Array.isArray(raw.ages) ? raw.ages.filter((a) => typeof a === 'string') : [],
+    // V7 · FASE 1: filtro de edad en meses. Una foto guardada con el formato anterior (grupos) se ignora.
+    age: raw.age && typeof raw.age === 'object' && ['min', 'range'].includes(raw.age.mode) ? { mode: raw.age.mode, min: raw.age.min ?? '', from: raw.age.from ?? '', to: raw.age.to ?? '' } : null,
     sort: typeof raw.sort === 'string' && raw.sort ? raw.sort : 'recientes',
     minPrice: typeof raw.minPrice === 'string' ? raw.minPrice : '',
     maxPrice: typeof raw.maxPrice === 'string' ? raw.maxPrice : '',

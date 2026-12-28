@@ -82,11 +82,16 @@ test('«Confirmar como están»: fija la estructura detectada de las no confirma
 
 test('Validación igual al formulario de Productos', () => {
   const ok = validateCandidateFields(
-    { name: '  Te Amo,   Mamá ', price: '89,50', category_id: CAT, stock: '3', width_cm: '22,5', length_cm: 21.5, age_groups: ['1-2 años', 'raro'], condition: 'Usado', condition_detail: 'como-nuevo', photo_ids: ['a', 'b', 'x', 'a'] },
+    { name: '  Te Amo,   Mamá ', price: '89,50', category_id: CAT, stock: '3', width_cm: '22,5', length_cm: 21.5, min_age_months: '12', max_age_months: 36, condition: 'Usado', condition_detail: 'como-nuevo', photo_ids: ['a', 'b', 'x', 'a'] },
     { mediaIds: ['a', 'b', 'c'], categoryIds: [CAT] },
   )
   assert.deepEqual(ok.errors, {})
-  assert.deepEqual([ok.values.name, ok.values.price, ok.values.stock, ok.values.width_cm, ok.values.age_groups, ok.values.condition_detail, ok.values.photo_ids], ['Te Amo, Mamá', 89.5, 3, 22.5, ['1-2 años'], 'como-nuevo', ['a', 'b']])
+  assert.deepEqual([ok.values.name, ok.values.price, ok.values.stock, ok.values.width_cm, ok.values.min_age_months, ok.values.max_age_months, ok.values.condition_detail, ok.values.photo_ids], ['Te Amo, Mamá', 89.5, 3, 22.5, 12, 36, 'como-nuevo', ['a', 'b']])
+  // V7 · FASE 1: edad en meses validada en el servidor
+  const ages = (min, max) => validateCandidateFields({ name: 'X', condition: 'Nuevo', min_age_months: min, max_age_months: max })
+  assert.deepEqual([ages(36, 24).errors.max_age_months, ages(null, 24).errors.min_age_months, ages(-1, null).errors.min_age_months, ages(300, null).errors.min_age_months].map(Boolean), [true, true, true, true])
+  assert.deepEqual([ages(12, null).values.min_age_months, ages(12, null).values.max_age_months, ages('', '').values.min_age_months], [12, null, null])
+  assert.equal('age_groups' in ages(12, 24).values, false, 'ya no se guardan grupos (el trigger de la 030 no los recalcula)')
   const bad = validateCandidateFields({ name: '', price: '-1', stock: '1.5', width_cm: '0', condition: 'En Oferta', category_id: uuid(1), photo_ids: Array.from({ length: 8 }, (_, i) => `p${i}`) }, { mediaIds: Array.from({ length: 8 }, (_, i) => `p${i}`), categoryIds: [CAT] })
   assert.deepEqual(Object.keys(bad.errors).sort(), ['category_id', 'condition', 'name', 'photo_ids', 'price', 'stock', 'width_cm'])
   assert.equal(validateCandidateFields({ name: 'X', condition: 'Nuevo', condition_detail: 'como-nuevo' }).values.condition_detail, null)

@@ -46,14 +46,17 @@ test('Solo productos usados: condición Usado con los 5 detalles; excluye las de
   ])
 })
 
-test('Edad: todos los grupos, en el orden de la Tienda, sin duplicados; vacío = no se inventa', () => {
+test('Edad (V7 · FASE 1): una sola descripción desde los meses; los grupos antiguos se convierten; vacío = no se imprime', () => {
+  assert.equal(catalogEntry({ ...base, name: 'x', min_age_months: 24, max_age_months: 60 }, NOW).age, '2 a 5 años')
+  assert.equal(catalogEntry({ ...base, name: 'x', min_age_months: 12, max_age_months: null }, NOW).age, 'Desde 1 año')
+  assert.equal(catalogEntry({ ...base, name: 'x' }, NOW).age, '')
   assert.deepEqual(ageGroupsOf({ age_groups: ['3-4 años', '0-12 meses', '1-2 años', '3-4 años'] }), ['0-12 meses', '1-2 años', '3-4 años'])
   assert.deepEqual(ageGroupsOf({ age_groups: [] }), [])
   assert.deepEqual(ageGroupsOf({ age_groups: null }), [])
   assert.deepEqual(ageGroupsOf({}), [])
   assert.deepEqual(ageGroupsOf({ age_groups: ['5-6 años', 'Otro', '0-12 meses'] }), ['0-12 meses', '5-6 años', 'Otro'])
   const all6 = ['0-12 meses', '1-2 años', '2-3 años', '3-4 años', '4-5 años', '5-6 años']
-  assert.deepEqual(catalogEntry({ ...base, name: 'x', age_groups: [...all6].reverse() }, NOW).ages, all6)
+  assert.equal(catalogEntry({ ...base, name: 'x', age_groups: [...all6].reverse() }, NOW).age, '0 a 6 años')
 })
 
 test('Ficha: datos V5 conservados (precio vigente, tachado, oferta, variante, dimensiones, imagen)', () => {
@@ -65,7 +68,7 @@ test('Ficha: datos V5 conservados (precio vigente, tachado, oferta, variante, di
   assert.equal(e.dimensions, '13 cm × 6 cm')
   assert.equal(e.image, 'https://img/1.jpg')
   assert.ok(e.variant.includes('Rojo'))
-  assert.deepEqual(e.ages, ['2-3 años'])
+  assert.equal(e.age, '2 a 3 años')
 })
 
 test('Ficha: promoción vencida = precio habitual y sin insignia; sin imagen ni dimensiones = null', () => {

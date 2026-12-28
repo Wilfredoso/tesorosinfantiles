@@ -24,7 +24,7 @@ import { getPricing, formatPercent, formatEndAt } from './pricing.js'
 import { formatBs } from './whatsapp.js'
 import { badgeLabelFor, formatDimensions } from './productDetails.js'
 import { parseVariants } from './variants.js'
-import { AGE_GROUPS } from './ageGroups.js'
+import { AGE_GROUPS, formatProductAge } from './ageGroups.js'
 import { CONDITION_USED } from './conditions.js'
 
 export const CATALOG_OPTIONS = {
@@ -103,7 +103,8 @@ export function catalogEntry(product, now = Date.now()) {
     offer: offer.length ? offer.join(' · ') : null,
     variant: variants.length ? variants.join(', ') : null,
     dimensions: formatDimensions(product), // null si no hay medidas válidas: no se imprime nada
-    ages: ageGroupsOf(product), // V6-2: todos los grupos etarios; [] = no se imprime la línea
+    // V7 · FASE 1: una sola descripción de la edad («2 a 5 años», «Desde 1 año»); '' = no se imprime la línea
+    age: formatProductAge(product),
   }
 }
 
@@ -579,21 +580,6 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     ls.forEach((l, i) => doc.text(l, x, y + lh * (i + 1) - lh * 0.25))
     return y + lh * ls.length
   }
-  // «Edad: 0-12 meses / 1-2 años …»: se corta entre grupos completos (nunca «2-3 / años»)
-  const ageLines = (ages, width, size) => {
-    const m = (t) => measure('normal')(t, size)
-    const out = []
-    let cur = 'Edad:'
-    for (const a of ages.map(pdfSafe)) {
-      const next = cur === 'Edad:' ? `${cur} ${a}` : `${cur} / ${a}`
-      if (cur !== 'Edad:' && m(next) > width) {
-        out.push(`${cur} /`)
-        cur = a
-      } else cur = next
-    }
-    out.push(cur)
-    return out
-  }
 
   const card = (e, img, x, y) => {
     fill(C.white)
@@ -645,7 +631,7 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       ty = sameLine ? py + 1 : sy + 0.8
     } else ty = py + 1
     if (e.offer) ty = lines(e.offer, tx, ty, tw, { size: 6.8, style: 'bold', color: C.coral, max: 2, maxY })
-    if (e.ages.length) ty = lines(null, tx, ty + 0.3, tw, { size: 7, color: C.ink, max: 2, maxY, preSplit: ageLines(e.ages, tw, 7) })
+    if (e.age) ty = lines(`Edad: ${e.age}`, tx, ty + 0.3, tw, { size: 7, color: C.ink, max: 2, maxY })
     if (e.variant) ty = lines(`Variante: ${e.variant}`, tx, ty + 0.3, tw, { size: 7, color: C.ink, max: 2, maxY })
     if (e.dimensions) lines(`Dimensión: ${e.dimensions}`, tx, ty + 0.3, tw, { size: 7, color: C.soft, max: 1, maxY })
   }

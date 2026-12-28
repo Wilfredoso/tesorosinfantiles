@@ -2,6 +2,7 @@
 // El número de WhatsApp se pasa a buildWhatsappLink() desde la configuración global
 // (store_settings); WHATSAPP_NUMBER es solo el respaldo si la configuración no carga.
 import { PICKUP_LOCATION_LABELS } from './checkoutOptions.js'
+import { formatProductAge } from './ageGroups.js'
 import { getProductUrl } from './siteUrl.js'
 import { getPricing, formatEndAt, formatPercent } from './pricing.js'
 
@@ -24,7 +25,8 @@ const stockLabel = (stock) => {
   return n === 1 ? '1 unidad disponible' : `${n} unidades disponibles`
 }
 
-const ageLabel = (ageGroups) => (ageGroups && ageGroups.length ? ageGroups.join(' / ') : 'No especificada')
+// V7 · FASE 1: «2 a 5 años», «Desde 1 año»… (edad mínima y máxima en meses)
+const ageLabel = (product) => formatProductAge(product) || 'No especificada'
 
 // ---------------------------------------------------------------------
 // Producto (tarjeta del catálogo y página de producto)
@@ -66,7 +68,7 @@ export function buildProductWhatsAppMessage(product, now = Date.now()) {
       `Nombre del producto: ${product.name}`,
       ...(pricing.badgeCondition ? [`Condición: ${pricing.badgeCondition}`] : []),
       ...pricingLines(pricing),
-      `Edad recomendada: ${ageLabel(product.age_groups)}`,
+      `Edad recomendada: ${ageLabel(product)}`,
       `Stock: ${stockLabel(product.stock)}`,
     ].join('\n'),
   ].join('\n\n')

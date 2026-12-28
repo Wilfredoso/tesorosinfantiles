@@ -64,6 +64,8 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    Productos, para volver a importarlo reutilizando sus fotos.
    La `029_v7_product_delete.sql` (V7 · M5f) permite «Eliminar producto y sus fotos» y borra del Storage las fotos
    quitadas en «Editar producto» que ningún otro producto usa.
+   La `030_v7_age_range.sql` (V7 · FASE 1) agrega la edad mínima y máxima en meses (`min_age_months`,
+   `max_age_months`) y convierte los grupos etarios anteriores. **Ejecútala antes de desplegar.**
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.

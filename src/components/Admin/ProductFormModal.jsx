@@ -4,7 +4,8 @@ import { X } from 'lucide-react'
 import { supabase } from '../../lib/supabase.js'
 import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
 import { releaseProductImages, removedImages } from '../../lib/productImages.js'
-import { AGE_GROUPS } from '../../lib/ageGroups.js'
+import { productAgeRange, validateAgeRange } from '../../lib/ageGroups.js'
+import AgeRangeField from './AgeRangeField.jsx'
 import { DEFAULT_CONDITION, isLegacyCondition } from '../../lib/conditions.js'
 import { buildConditionFields, fromEndAtIso } from '../../lib/pricing.js'
 import ConditionFields from './ConditionFields.jsx'
@@ -57,7 +58,8 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
   })
   const dimErrors = Object.fromEntries(DIMENSION_FIELDS.map(({ key }) => [key, validateDimension(dims[key])]))
   const [showDimErrors, setShowDimErrors] = useState(false)
-  const [ageGroups, setAgeGroups] = useState(product?.age_groups || [])
+  // V7 · FASE 1: edad mínima y máxima en meses (los productos antiguos se leen desde sus grupos)
+  const [age, setAge] = useState(() => productAgeRange(product))
   const [images, setImages] = useState(product?.images || [])
   // V7-M5f: fotos subidas en esta ventana. Las que se quitan (✕) o no se guardan se borran del Storage
   // si ningún producto las usa; lo decide la base de datos (migración 029).
@@ -121,8 +123,6 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
     onClose()
   }
 
-  const toggleAgeGroup = (age) =>
-    setAgeGroups((prev) => (prev.includes(age) ? prev.filter((a) => a !== age) : [...prev, age]))
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -152,6 +152,12 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
     }
     setCondErrors({})
 
+    const ageError = validateAgeRange(age.min, age.max)
+    if (ageError) {
+      toast.error(`Revisa la edad: ${ageError}`)
+      return
+    }
+
     if (Object.values(dimErrors).some(Boolean)) {
       setShowDimErrors(true)
       toast.error('Revisa las dimensiones: deben ser números positivos')
@@ -168,7 +174,8 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
       variant: form.variant || null,
       is_active: form.is_active,
       images,
-      age_groups: ageGroups,
+      min_age_months: age.min,
+      max_age_months: age.min === null ? null : age.max,
       condition,
       ...conditionFields, // Nuevo/Usado dejan todos los campos de oferta/promoción en null
       // V5-6 (columnas de la migración 015)
@@ -297,26 +304,7 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
                 <p className="text-xs text-ink/40 mt-1">Separa las opciones con comas.</p>
               </div>
 
-              <div>
-                <span className={label}>Grupo etario</span>
-                <div className="flex flex-wrap gap-2">
-                  {AGE_GROUPS.map((age) => (
-                    <button
-                      key={age}
-                      type="button"
-                      aria-pressed={ageGroups.includes(age)}
-                      onClick={() => toggleAgeGroup(age)}
-                      className={`rounded-full px-3 py-1.5 text-xs font-semibold border-2 transition ${
-                        ageGroups.includes(age)
-                          ? 'bg-navy-500 border-navy-500 text-white'
-                          : 'border-ink/10 hover:border-navy-500'
-                      }`}
-                    >
-                      {age}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <AgeRangeField idPrefix="pf-age" value={age} onChange={setAge} />
             </section>
 
             {/* ---------- Columna 2: condición, imágenes y visibilidad ---------- */}

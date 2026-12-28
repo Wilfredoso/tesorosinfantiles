@@ -1,4 +1,5 @@
 import React from 'react'
+import { formatProductAge } from '../../../lib/ageGroups.js'
 import { PackageSearch, Pencil, Ban, RotateCcw, Plus, CheckCircle2, Copy } from 'lucide-react'
 import { CANDIDATE_STATUS, ISSUE_LABELS, SOURCE_LABEL } from '../../../lib/metaSources.js'
 import SafeImg from './SafeImg.jsx'
@@ -71,10 +72,10 @@ export default function CandidateList({ candidates, media, unassigned = [], onEd
               <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                 <dt className="text-ink/50">Precio</dt>
                 <dd className={c.price == null ? 'italic text-ink/45' : 'font-semibold text-coral-700'}>{money(c.price) || 'No figura en el texto'}</dd>
-                {c.age_groups?.length > 0 && (
+                {formatProductAge(c) && (
                   <>
                     <dt className="text-ink/50">Edad</dt>
-                    <dd>{c.age_groups.join(' / ')}</dd>
+                    <dd>{formatProductAge(c)}</dd>
                   </>
                 )}
                 {c.width_cm && c.length_cm && (

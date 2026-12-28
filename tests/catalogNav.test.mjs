@@ -7,8 +7,8 @@ globalThis.window = { sessionStorage: { getItem: (k) => (mem.has(k) ? mem.get(k)
 const nav = await import('../src/lib/catalogNav.js')
 
 test('guarda y lee la foto del catálogo (normalizada)', () => {
-  nav.saveCatalogSnapshot({ urlSearch: '?categoria=juguetes', search: 'lego', ages: ['3-4', 5], sort: 'precio-asc', minPrice: '10', maxPrice: '', page: 2 })
-  assert.deepEqual(nav.readCatalogSnapshot(), { urlSearch: '?categoria=juguetes', search: 'lego', ages: ['3-4'], sort: 'precio-asc', minPrice: '10', maxPrice: '', page: 2 })
+  nav.saveCatalogSnapshot({ urlSearch: '?categoria=juguetes', search: 'lego', age: { mode: 'min', min: 3 }, ages: ['3-4'], sort: 'precio-asc', minPrice: '10', maxPrice: '', page: 2 })
+  assert.deepEqual(nav.readCatalogSnapshot(), { urlSearch: '?categoria=juguetes', search: 'lego', age: { mode: 'min', min: 3, from: '', to: '' }, sort: 'precio-asc', minPrice: '10', maxPrice: '', page: 2 })
   assert.equal(nav.normalizeSnapshot({ page: '0' }).page, 1)
   assert.equal(nav.normalizeSnapshot({ page: 'x' }).page, 1)
   assert.equal(nav.normalizeSnapshot(null), null)

@@ -2,7 +2,6 @@
 // los MISMOS datos y reglas que el formulario de Productos de la tienda (sin crear productos: eso es M5).
 import { randomUUID } from 'node:crypto'
 import { HttpError } from './auth.mjs'
-import { AGE_GROUPS } from './detect.mjs'
 
 export const MAX_IMAGES = 7 // = MAX_PRODUCT_IMAGES del formulario de productos
 export const CONDITIONS = ['Nuevo', 'Usado'] // ofertas y promociones se configuran después en Productos
@@ -79,13 +78,22 @@ export function validateCandidateFields(input, { mediaIds = [], categoryIds = []
   const length_cm = dim(f.length_cm, 'length_cm')
   const variant = String(f.variant ?? '').trim()
   if (variant.length > 200) errors.variant = 'Máximo 200 caracteres'
-  const age_groups = Array.isArray(f.age_groups) ? AGE_GROUPS.filter((a) => f.age_groups.includes(a)) : []
+  // V7 · FASE 1: edad mínima y máxima en meses (la máxima vacía = sin límite). Ya no se guardan grupos.
+  const ageInt = (v) => (v === null || v === undefined || v === '' ? null : Number(v))
+  const min_age_months = ageInt(f.min_age_months)
+  let max_age_months = ageInt(f.max_age_months)
+  if (min_age_months === null) {
+    if (max_age_months !== null) errors.min_age_months = 'Indica primero la edad mínima'
+    max_age_months = null
+  } else if (!Number.isInteger(min_age_months) || min_age_months < 0 || min_age_months > 216) errors.min_age_months = 'La edad mínima debe estar entre 0 meses y 18 años'
+  else if (max_age_months !== null && (!Number.isInteger(max_age_months) || max_age_months > 216)) errors.max_age_months = 'La edad máxima debe estar entre 0 meses y 18 años'
+  else if (max_age_months !== null && max_age_months < min_age_months) errors.max_age_months = 'La edad mínima no puede superar la máxima'
   const condition = CONDITIONS.includes(f.condition) ? f.condition : null
   if (!condition) errors.condition = 'Elige Nuevo o Usado'
   const condition_detail = condition === 'Usado' ? (USED_DETAILS.includes(f.condition_detail) ? f.condition_detail : 'usado') : null
   const photo_ids = [...new Set(Array.isArray(f.photo_ids) ? f.photo_ids.filter((id) => mediaIds.includes(id)) : [])]
   if (photo_ids.length > MAX_IMAGES) errors.photo_ids = `Máximo ${MAX_IMAGES} imágenes por producto`
-  const values = { name, description: description || null, description_emojis: f.description_emojis !== false, price, category_id, stock, width_cm, length_cm, variant: variant || null, age_groups, condition, condition_detail, photo_ids: photo_ids.slice(0, MAX_IMAGES) }
+  const values = { name, description: description || null, description_emojis: f.description_emojis !== false, price, category_id, stock, width_cm, length_cm, variant: variant || null, min_age_months, max_age_months, condition, condition_detail, photo_ids: photo_ids.slice(0, MAX_IMAGES) }
   return { values, errors }
 }
 

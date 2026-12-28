@@ -8,7 +8,8 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { FileDown } from 'lucide-react'
 // V5-7: el diálogo del catálogo PDF (y jsPDF) solo se descarga cuando un administrador lo abre
 const CatalogPdfDialog = lazy(() => import('../components/Admin/CatalogPdfDialog.jsx'))
-import { AGE_GROUPS } from '../lib/ageGroups.js'
+import { describeAgeFilter, normalizeAgeFilter } from '../lib/ageGroups.js'
+import AgeFilter from '../components/Product/AgeFilter.jsx'
 import ProductGrid from '../components/Product/ProductGrid.jsx'
 import Spinner from '../components/UI/Spinner.jsx'
 import EmptyState from '../components/UI/EmptyState.jsx'
@@ -74,7 +75,8 @@ export default function Store() {
 
   const [search, setSearch] = useState(restored ? restored.search : searchParams.get('buscar') || '')
   const [category, setCategory] = useState(resolveCategorySlug(searchParams.get('categoria')))
-  const [ages, setAges] = useState(restored ? restored.ages : [])
+  // V7 · FASE 1: filtro de edad (edad mínima o rango, en años)
+  const [age, setAge] = useState(restored ? restored.age : null)
   const [sort, setSort] = useState(restored ? restored.sort : 'recientes')
   const [minPrice, setMinPrice] = useState(restored ? restored.minPrice : '')
   const [maxPrice, setMaxPrice] = useState(restored ? restored.maxPrice : '')
@@ -102,7 +104,7 @@ export default function Store() {
   }, [searchParams, setSearchParams])
 
   // Cambiar un filtro vuelve a la página 1 (como en V6), pero NO al montar: así no se pierde la página restaurada
-  const filtersKey = JSON.stringify([search, category, ages, sort, minPrice, maxPrice])
+  const filtersKey = JSON.stringify([search, category, normalizeAgeFilter(age), sort, minPrice, maxPrice])
   const lastFiltersKey = useRef(filtersKey)
   useEffect(() => {
     if (filtersKey === lastFiltersKey.current) return
@@ -112,19 +114,16 @@ export default function Store() {
 
   // Foto del estado actual, para poder volver exactamente aquí desde el detalle de un producto
   useEffect(() => {
-    saveCatalogSnapshot({ urlSearch: location.search, search, ages, sort, minPrice, maxPrice, page })
-  }, [location.search, search, ages, sort, minPrice, maxPrice, page])
-
-  const toggleAge = (age) =>
-    setAges((prev) => (prev.includes(age) ? prev.filter((a) => a !== age) : [...prev, age]))
+    saveCatalogSnapshot({ urlSearch: location.search, search, age, sort, minPrice, maxPrice, page })
+  }, [location.search, search, age, sort, minPrice, maxPrice, page])
 
   // V5-7: misma función que usa el catálogo PDF («Catálogo con filtros actuales»)
-  const currentFilters = { search, category, ages, promoOnly, minPrice, maxPrice, sort }
+  const currentFilters = { search, category, age, promoOnly, minPrice, maxPrice, sort }
   const { user } = useAuth() // administrador autenticado
   const [pdfOpen, setPdfOpen] = useState(false)
   const filtered = useMemo(
-    () => filterCatalog(products, { search, category, ages, promoOnly, minPrice, maxPrice, sort }, now),
-    [products, search, category, ages, sort, minPrice, maxPrice, promoOnly, now]
+    () => filterCatalog(products, { search, category, age, promoOnly, minPrice, maxPrice, sort }, now),
+    [products, search, category, age, sort, minPrice, maxPrice, promoOnly, now]
   )
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
@@ -146,9 +145,9 @@ export default function Store() {
       link.focus({ preventScroll: true })
     })
   }, [loading, paginated, location.state])
-  const activeFilterCount = ages.length + (category ? 1 : 0) + (promoOnly ? 1 : 0)
-
-  const ageCounts = (age) => products.filter((p) => (p.age_groups || []).includes(age)).length
+  const ageActive = normalizeAgeFilter(age)
+  const ageLabel = describeAgeFilter(age)
+  const activeFilterCount = (ageActive ? 1 : 0) + (category ? 1 : 0) + (promoOnly ? 1 : 0)
 
   const updateCategory = (slug) => {
     setCategory(slug)
@@ -167,7 +166,7 @@ export default function Store() {
   const promoCount = products.filter((p) => getPricing(p, now).kind !== 'regular').length
 
   const clearFilters = () => {
-    setAges([])
+    setAge(null)
     setCategory('')
     setMinPrice('')
     setMaxPrice('')
@@ -184,7 +183,7 @@ export default function Store() {
   const filtersSummary = [
     search && `Búsqueda: «${search}»`,
     category && `Categoría: ${currentCategory?.name || category}`,
-    ages.length && `Edad: ${ages.join(', ')}`,
+    ageActive && `Edad: ${ageLabel}`,
     promoOnly && 'Solo promociones y ofertas',
     (minPrice || maxPrice) && `Precio: ${minPrice ? `desde Bs ${minPrice}` : ''}${minPrice && maxPrice ? ' ' : ''}${maxPrice ? `hasta Bs ${maxPrice}` : ''}`,
     SORT_LABEL[sort] && `Orden: ${SORT_LABEL[sort]}`,
@@ -207,10 +206,8 @@ export default function Store() {
 
   const FiltersPanel = (
     <>
-      <FilterSection title="Grupo etario">
-        {AGE_GROUPS.map((age) => (
-          <Checkbox key={age} label={age} checked={ages.includes(age)} onChange={() => toggleAge(age)} count={ageCounts(age)} />
-        ))}
+      <FilterSection title="Edad">
+        <AgeFilter value={age} onChange={setAge} products={products} />
       </FilterSection>
 
       <FilterSection title="Ofertas">
@@ -358,19 +355,17 @@ export default function Store() {
               </Suspense>
             )}
 
-            {ages.length > 0 && (
+            {ageActive && (
               <div className="flex flex-wrap gap-2 mb-5">
-                {ages.map((age) => (
-                  <button
-                    type="button"
-                    key={age}
-                    onClick={() => toggleAge(age)}
-                    aria-label={`Quitar el filtro ${age}`}
-                    className="flex items-center gap-1.5 text-xs font-bold rounded-full px-3 py-1.5 cursor-pointer bg-sky-100 text-sky-700"
-                  >
-                    {age} <X size={11} aria-hidden="true" />
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => setAge(null)}
+                  aria-label={`Quitar el filtro de edad: ${ageLabel}`}
+                  data-testid="age-filter-chip"
+                  className="flex items-center gap-1.5 text-xs font-bold rounded-full px-3 py-1.5 cursor-pointer bg-sky-100 text-sky-700"
+                >
+                  Edad: {ageLabel} <X size={11} aria-hidden="true" />
+                </button>
               </div>
             )}
 

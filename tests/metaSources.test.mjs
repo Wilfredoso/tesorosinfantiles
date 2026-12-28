@@ -187,7 +187,7 @@ test('Ficha recomendada: más datos, luego más fotos, luego la más reciente; �
   const a = m('a', { price: 100, category_id: 'k', photo_ids: ['1'] }, { id: 'p1', source: 'post', created_time: '2026-11-01', media: [] })
   const b = m('b', { price: 100, category_id: 'k', description: 'x', width_cm: 2, length_cm: 3, photo_ids: [] }, { id: 'k1', source: 'catalog', first_seen: '2026-12-01', media: [{ type: 'photo' }, { type: 'photo' }] })
   const c = m('c', { price: 100, category_id: 'k', description: 'x', width_cm: 2, length_cm: 3, photo_ids: ['1', '2', '3'] }, { id: 'p2', source: 'post', created_time: '2026-10-01', media: [] })
-  assert.deepEqual([b.score.photos, b.score.filled, b.score.missing], [2, 4, ['grupo etario']])
+  assert.deepEqual([b.score.photos, b.score.filled, b.score.missing], [2, 4, ['edad']])
   assert.equal(recommendFicha([a, b, c]), 'c')
   const group = { members: [a, b, c], recommended: 'c' }
   assert.equal(keepTargetFor(group, 'a'), 'c')

@@ -1,5 +1,6 @@
 // V7-M2 — Lectura (solo lectura, con la sesión del administrador y RLS) de lo que se trajo de Meta.
 import { supabase } from './supabase.js'
+import { productAgeRange } from './ageGroups.js'
 
 export const ITEMS_PAGE_SIZE = 20
 // = DETECTOR_VERSION de netlify/lib/meta/detect.mjs (lo detectado con una versión anterior cuenta como pendiente)
@@ -140,7 +141,7 @@ export const DETECTED_FILTERS = [
   { id: '0', label: 'Sin productos' },
 ]
 
-const CANDIDATE_FIELDS = 'id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin'
+const CANDIDATE_FIELDS = 'id,source_item_id,source,ordinal,kind,name,description,price,age_groups,min_age_months,max_age_months,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin'
 
 export async function candidatesFor(itemIds, client = supabase) {
   const map = new Map()
@@ -236,7 +237,7 @@ export async function loadCategories(client = supabase) {
 export async function listCandidates({ status = 'incomplete', source = 'all', reviewed = 'all', q = '', page = 1, pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
   let query = client
     .from('meta_candidates')
-    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error,discard_reason,duplicate_of,duplicate_resolved_at,dup_group_id,dup_excluded,description_emojis', { count: 'exact' })
+    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,min_age_months,max_age_months,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error,discard_reason,duplicate_of,duplicate_resolved_at,dup_group_id,dup_excluded,description_emojis', { count: 'exact' })
     .eq('status', status)
   if (source !== 'all') query = query.eq('source', source)
   if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
@@ -541,7 +542,7 @@ export const SCORE_FIELDS = [
   ['category_id', 'categoría'],
   ['description', 'descripción'],
   ['dimensions', 'dimensiones'],
-  ['age_groups', 'grupo etario'],
+  ['age_groups', 'edad'],
 ]
 export function fichaScore(c, item) {
   const photos = c?.photo_ids?.length || c?.suggested_photo_ids?.length || (item?.media || []).filter((m) => m.type === 'photo').length || 0
@@ -550,7 +551,7 @@ export function fichaScore(c, item) {
     category_id: !!c?.category_id,
     description: !!String(c?.description || '').trim(),
     dimensions: c?.width_cm != null && c?.length_cm != null,
-    age_groups: (c?.age_groups || []).length > 0,
+    age_groups: productAgeRange(c).min !== null, // V7 · FASE 1: edad en meses (o grupos antiguos)
   }
   const filled = SCORE_FIELDS.filter(([k]) => has[k]).length
   const date = item?.source === 'post' ? item?.created_time || item?.first_seen : item?.first_seen || null

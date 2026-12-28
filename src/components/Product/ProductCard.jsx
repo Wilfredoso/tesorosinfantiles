@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { buildProductWhatsAppMessage } from '../../lib/whatsapp.js'
-import { formatAgeGroups } from '../../lib/ageGroups'
+import { formatProductAge } from '../../lib/ageGroups'
 import WhatsappButton from '../UI/WhatsappButton.jsx'
 import StockBadge from '../UI/StockBadge.jsx'
 import ConditionBadge from '../UI/ConditionBadge.jsx'
@@ -149,10 +149,13 @@ export default function ProductCard({ product, number = null }) {
           </span>
         )}
         <PriceDisplay pricing={pricing} size="card-lg" />
-        <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink/65">
-          <Baby size={15} aria-hidden="true" className="shrink-0 text-navy-500" />
-          Edad: {formatAgeGroups(product.age_groups)}
-        </p>
+        {/* V7 · FASE 1: una sola descripción («Edad: 2 a 5 años»); sin edad indicada no se muestra la línea */}
+        {formatProductAge(product) && (
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink/65" data-testid="product-card-age">
+            <Baby size={15} aria-hidden="true" className="shrink-0 text-navy-500" />
+            Edad: {formatProductAge(product)}
+          </p>
+        )}
         {show.dimensions && <ProductDimensions product={product} label="Dimensión" />}
 
         {/* Ver más · Agregar al carrito · WhatsApp (mismo comportamiento que V5) */}

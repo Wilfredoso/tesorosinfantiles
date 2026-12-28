@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 import { ArrowLeft, ChevronRight, Minus, Plus } from 'lucide-react'
 import { useProduct, useProducts } from '../hooks/useProducts.js'
 import { buildProductWhatsAppMessage } from '../lib/whatsapp.js'
-import { formatAgeGroups } from '../lib/ageGroups.js'
+import { formatProductAge } from '../lib/ageGroups.js'
 import { parseVariants } from '../lib/variants.js'
 import PriceDisplay from '../components/UI/PriceDisplay.jsx'
 import { getPricing } from '../lib/pricing.js'
@@ -139,9 +139,11 @@ export default function ProductDetail() {
           <PriceDisplay pricing={pricing} size="detail" className="mt-2" />
           <p className="text-ink/60 mt-4 leading-relaxed whitespace-pre-line break-words" data-testid="product-description">{product.description}</p>
 
-          <p className="text-ink/50 text-sm font-semibold mt-3">
-            Edad recomendada: {formatAgeGroups(product.age_groups)}
-          </p>
+          {formatProductAge(product) && (
+            <p className="text-ink/50 text-sm font-semibold mt-3" data-testid="product-detail-age">
+              Edad recomendada: {formatProductAge(product)}
+            </p>
+          )}
           <div className="mt-2 flex flex-col items-start gap-1.5">
             <StockBadge stock={product.stock} />
             <ProductDimensions product={product} label="Dimensiones" className="!text-sm" />
