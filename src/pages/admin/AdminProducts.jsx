@@ -12,6 +12,7 @@ import { conditionLabel } from '../../lib/productDetails.js'
 import OfferStatus from '../../components/Admin/OfferStatus.jsx'
 import PriceDisplay from '../../components/UI/PriceDisplay.jsx'
 import ProductFormModal from '../../components/Admin/ProductFormModal.jsx'
+import DeleteProductDialog from '../../components/Admin/DeleteProductDialog.jsx'
 import ProductDisplayControls from '../../components/Admin/ProductDisplayControls.jsx'
 
 // V7-1: dos pestañas. «Productos» = buscador + lista (sin cambios); «Configurar vista» = Stock bajo + los
@@ -40,6 +41,7 @@ export default function AdminProducts() {
   const [editing, setEditing] = useState(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
+  const [deleting, setDeleting] = useState(null) // V7-M5f: ventana «Eliminar producto»
 
   const filtered = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
 
@@ -65,14 +67,19 @@ export default function AdminProducts() {
     }
   }
 
-  const handleDelete = async (product) => {
-    if (!confirm(`¿Eliminar "${product.name}"? Esta acción no se puede deshacer.`)) return
-    const { error } = await supabase.from('products').delete().eq('id', product.id)
-    if (error) toast.error('No se pudo eliminar')
+  // V7-M5f: ventana con «Eliminar producto y sus fotos» / «Eliminar solo el producto» / «Cancelar»
+  const handleDelete = (product) => setDeleting(product)
+
+  const onDeleted = (res, withImages) => {
+    setDeleting(null)
+    if (!withImages) toast.success('Producto eliminado. Sus fotos se conservan en el Storage.')
     else {
-      toast.success('Producto eliminado')
-      refetch()
+      const parts = [`${res.removed} ${res.removed === 1 ? 'foto borrada' : 'fotos borradas'}`]
+      if (res.kept) parts.push(`${res.kept} ${res.kept === 1 ? 'se conserva porque la usa' : 'se conservan porque las usa'} otro producto`)
+      toast.success(`Producto eliminado: ${parts.join('; ')}.`)
+      if (res.failed) toast.error(`${res.failed} ${res.failed === 1 ? 'foto no se pudo borrar' : 'fotos no se pudieron borrar'} del Storage. Puedes borrarlas desde Supabase → Storage.`)
     }
+    refetch()
   }
 
   return (
@@ -206,6 +213,8 @@ export default function AdminProducts() {
           <CatalogPdfDialog onClose={() => setPdfOpen(false)} />
         </Suspense>
       )}
+
+      {deleting && <DeleteProductDialog product={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
 
       {modalOpen && (
         <ProductFormModal

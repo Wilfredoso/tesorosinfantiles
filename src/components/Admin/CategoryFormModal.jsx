@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import toast from 'react-hot-toast'
 import { X, Upload } from 'lucide-react'
 import { supabase } from '../../lib/supabase.js'
+import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
 import Modal from '../UI/Modal.jsx'
 
 export default function CategoryFormModal({ category, onClose, onSaved }) {
@@ -22,10 +23,11 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
     const file = e.target.files?.[0]
     if (!file) return
     setUploading(true)
-    const path = `categories/${Date.now()}-${file.name.replace(/\s+/g, '-')}`
+    // V7-M5f: Storage rechaza tildes, «ñ» y emojis en el nombre del archivo
+    const path = storagePathFor('categories', file.name)
     const { error } = await supabase.storage.from('product-images').upload(path, file)
     if (error) {
-      toast.error('No se pudo subir la imagen')
+      toast.error(`No se pudo subir la imagen: ${uploadErrorReason(error)}`)
     } else {
       const { data } = supabase.storage.from('product-images').getPublicUrl(path)
       setImageUrl(data.publicUrl)

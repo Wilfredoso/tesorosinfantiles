@@ -2,6 +2,8 @@ import React, { useState } from 'react'
 import toast from 'react-hot-toast'
 import { X, Upload, Trash2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase.js'
+import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
+import { releaseProductImages, removedImages } from '../../lib/productImages.js'
 import { AGE_GROUPS } from '../../lib/ageGroups.js'
 import { DEFAULT_CONDITION, isLegacyCondition } from '../../lib/conditions.js'
 import { buildConditionFields, fromEndAtIso } from '../../lib/pricing.js'
@@ -56,6 +58,10 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
   const [showDimErrors, setShowDimErrors] = useState(false)
   const [ageGroups, setAgeGroups] = useState(product?.age_groups || [])
   const [images, setImages] = useState(product?.images || [])
+  // V7-M5f: fotos subidas en esta ventana. Las que se quitan (✕) o no se guardan se borran del Storage
+  // si ningún producto las usa; lo decide la base de datos (migración 029).
+  const [originalImages] = useState(() => product?.images || [])
+  const [sessionUploads, setSessionUploads] = useState([])
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -77,21 +83,42 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
     setUploading(true)
     const uploaded = []
     for (const file of files) {
-      const path = `products/${Date.now()}-${file.name.replace(/\s+/g, '-')}`
+      // V7-M5f: Storage rechaza tildes, «ñ» y emojis en el nombre («Fábulas_de_Granja.png» → 400 InvalidKey)
+      const path = storagePathFor('products', file.name)
       const { error } = await supabase.storage.from('product-images').upload(path, file)
       if (error) {
-        toast.error(`No se pudo subir ${file.name}`)
+        toast.error(`No se pudo subir ${file.name}: ${uploadErrorReason(error)}`)
         continue
       }
       const { data } = supabase.storage.from('product-images').getPublicUrl(path)
       uploaded.push(data.publicUrl)
     }
     setImages((prev) => [...prev, ...uploaded].slice(0, MAX_IMAGES))
+    setSessionUploads((prev) => [...prev, ...uploaded])
     setUploading(false)
     e.target.value = ''
   }
 
   const removeImage = (url) => setImages((prev) => prev.filter((u) => u !== url))
+
+  // Borra del Storage las fotos que quedaron fuera (si ningún producto las usa). Nunca bloquea al usuario.
+  const releaseUnused = (keep) => {
+    const urls = removedImages([...originalImages, ...sessionUploads], keep)
+    if (!urls.length) return
+    releaseProductImages(urls).then((res) => {
+      if (res.missing) toast('Las fotos quitadas se conservan en el Storage: falta ejecutar la migración 029.', { icon: 'ℹ️' })
+      else if (res.failed) toast.error(`${res.failed} ${res.failed === 1 ? 'foto quitada no se pudo borrar' : 'fotos quitadas no se pudieron borrar'} del Storage.`)
+    })
+  }
+
+  // Cerrar sin guardar: solo se borran las fotos subidas en esta ventana (las guardadas antes no se tocan).
+  const handleClose = () => {
+    if (sessionUploads.length) {
+      const urls = removedImages(sessionUploads, originalImages)
+      if (urls.length) releaseProductImages(urls)
+    }
+    onClose()
+  }
 
   const toggleAgeGroup = (age) =>
     setAgeGroups((prev) => (prev.includes(age) ? prev.filter((a) => a !== age) : [...prev, age]))
@@ -165,6 +192,7 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
       return
     }
     toast.success(isEditing ? 'Producto actualizado' : 'Producto creado')
+    releaseUnused(images)
     onSaved()
   }
 
@@ -183,7 +211,7 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
           <h2 id="product-form-title" className="font-display text-xl font-bold">
             {isEditing ? 'Editar producto' : 'Nuevo producto'}
           </h2>
-          <button onClick={onClose} aria-label="Cerrar" className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-ink/5">
+          <button type="button" onClick={handleClose} disabled={uploading || saving} aria-label="Cerrar" className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-ink/5">
             <X size={18} />
           </button>
         </div>
@@ -343,7 +371,7 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
           </div>
 
           <div className="flex gap-3 border-t border-ink/5 px-6 py-4">
-            <button type="button" onClick={onClose} className="btn-secondary flex-1">Cancelar</button>
+            <button type="button" onClick={handleClose} disabled={uploading || saving} className="btn-secondary flex-1">Cancelar</button>
             <button type="submit" disabled={saving || uploading} className="btn-primary flex-1">
               {saving ? 'Guardando…' : 'Guardar'}
             </button>

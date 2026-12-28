@@ -90,6 +90,8 @@ export function productFileName(name, n, ext, copy = 1) {
 }
 const MAX_NAME_TRIES = 20
 
+// V7-M5f: «verify» siempre activo al importar: una foto puede haberse borrado del Storage al eliminar un producto
+// «con sus fotos» o al quitarla en «Editar producto». Si falta el archivo, se vuelve a subir con el mismo nombre.
 async function storeImage({ repo, fetchImpl, photo, name = '', index = 0, verify = false }) {
   const [itemId, mediaId] = photo.key
   const cached = await repo.getMediaImage(itemId, mediaId)
@@ -143,7 +145,7 @@ async function importOne({ cfg, repo, graph, user, tokens, id, fetchImpl }) {
       return null
     }
     try {
-      return await storeImage({ repo, fetchImpl, photo: p, name: cand.name, index: i, verify: !!cand.imported_at })
+      return await storeImage({ repo, fetchImpl, photo: p, name: cand.name, index: i, verify: true })
     } catch (e) {
       warnings.push(`Imagen ${i + 1}: ${e instanceof ImageError ? e.message : 'no se pudo copiar'}`)
       return null

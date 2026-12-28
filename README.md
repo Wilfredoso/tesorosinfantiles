@@ -62,6 +62,8 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    este grupo» y la opción de importar la descripción con o sin emojis. **Ejecútala antes de desplegar.** La
    `028_v7_meta_reimport.sql` (V7 · M5e) devuelve a «Listos para importar» la ficha de un producto eliminado en
    Productos, para volver a importarlo reutilizando sus fotos.
+   La `029_v7_product_delete.sql` (V7 · M5f) permite «Eliminar producto y sus fotos» y borra del Storage las fotos
+   quitadas en «Editar producto» que ningún otro producto usa.
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.

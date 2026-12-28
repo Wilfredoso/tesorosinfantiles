@@ -61,7 +61,7 @@ function Row({ c, item, categoryName, dup, onEdit, onDiscard, onSelect, busy, re
         )}
         {c.status !== 'imported' && c.imported_at && (
           <p className="text-xs font-semibold text-navy-500" data-testid="fb-reimport">
-            Se importó el {new Date(c.imported_at).toLocaleDateString('es-BO')} y luego se eliminó de Productos: corrígela si hace falta y vuelve a importarla. Sus fotos ya copiadas se reutilizan (no se duplican).
+            Se importó el {new Date(c.imported_at).toLocaleDateString('es-BO')} y luego se eliminó de Productos: corrígela si hace falta y vuelve a importarla. Sus fotos se reutilizan si siguen en el Storage (no se duplican); si las eliminaste junto con el producto, se vuelven a copiar desde Facebook.
           </p>
         )}
         {c.status === 'imported' && (

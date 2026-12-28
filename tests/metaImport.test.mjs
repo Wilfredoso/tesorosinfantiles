@@ -141,6 +141,22 @@ test('M5e: producto eliminado en Productos → se vuelve a importar reutilizando
   assert.deepEqual([r2.results[0].ok, repo.db.uploads, repo.db.reuploads, [...repo.db.storage.keys()].sort()], [true, 2, 1, files])
 })
 
+test('M5f: foto ya copiada pero borrada del Storage (producto eliminado «con sus fotos») → otra ficha nueva la vuelve a subir con el mismo nombre', async () => {
+  const repo = world()
+  const post = { id: uuid(1), connection_id: 'c1', source: 'post', external_id: 'P_1', media: [{ id: 'f1', type: 'photo', src: photoUrl('f1') }] }
+  repo.db.items.set(post.id, post)
+  repo.db.cands.set(uuid(11), { id: uuid(11), source_item_id: post.id, status: 'ready', name: 'Tren de madera', stock: 1, photo_ids: ['f1'] })
+  repo.db.cands.set(uuid(12), { id: uuid(12), source_item_id: post.id, status: 'ready', name: 'Tren de juguete', stock: 1, photo_ids: ['f1'] })
+  const fetchImpl = fakeFetch({ [photoUrl('f1')]: { body: png(10, 10, 1) } }, [])
+  await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(11)], fetchImpl })
+  const [file] = [...repo.db.storage.keys()]
+  repo.db.storage.delete(file) // se borró del Storage, pero sigue el registro de la foto copiada
+  const r = await importCandidates({ cfg, repo, graph: graphFake(), user: USER, ids: [uuid(12)], fetchImpl })
+  assert.equal(r.results[0].ok, true)
+  assert.deepEqual([...repo.db.storage.keys()], [file], 'el mismo nombre: no queda una dirección rota')
+  assert.equal(repo.db.products[1].images[0], repo.publicUrl(file))
+})
+
 test('Importar: dirección vencida → se pide la vigente a Meta; foto que falla → importa igual y avisa; ficha no lista → no', async () => {
   const repo = world()
   const post = { id: uuid(1), connection_id: 'c1', source: 'post', external_id: 'P_1', media: [{ id: 'f1', type: 'photo', src: photoUrl('f1') }, { id: 'f2', type: 'photo', src: photoUrl('f2') }] }

@@ -139,7 +139,7 @@ export default function CandidateList({ candidates, media, unassigned = [], onEd
               <PhotoStrip ids={c.suggested_photo_ids} media={media} label="Foto sugerida (por orden, a confirmar)" />
               {c.status !== 'imported' && c.imported_at && (
                 <p className="text-[11px] font-semibold text-navy-500" data-testid="fb-reimport-note">
-                  Se importó el {new Date(c.imported_at).toLocaleDateString('es-BO')} y luego se eliminó de Productos: puedes corregirla y volver a importarla (sus fotos ya copiadas se reutilizan).
+                  Se importó el {new Date(c.imported_at).toLocaleDateString('es-BO')} y luego se eliminó de Productos: puedes corregirla y volver a importarla (sus fotos se reutilizan si siguen en el Storage; si se eliminaron con el producto, se vuelven a copiar desde Facebook).
                 </p>
               )}
               {(onEdit || onDiscard || onGroup) && (
