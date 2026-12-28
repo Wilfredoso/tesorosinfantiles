@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import toast from 'react-hot-toast'
-import { X, Upload, Trash2 } from 'lucide-react'
+import { X } from 'lucide-react'
 import { supabase } from '../../lib/supabase.js'
 import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
 import { releaseProductImages, removedImages } from '../../lib/productImages.js'
@@ -8,6 +8,7 @@ import { AGE_GROUPS } from '../../lib/ageGroups.js'
 import { DEFAULT_CONDITION, isLegacyCondition } from '../../lib/conditions.js'
 import { buildConditionFields, fromEndAtIso } from '../../lib/pricing.js'
 import ConditionFields from './ConditionFields.jsx'
+import ImageOrderGrid from './ImageOrderGrid.jsx'
 import {
   MAX_PRODUCT_IMAGES as MAX_IMAGES,
   DEFAULT_USED_DETAIL,
@@ -337,30 +338,18 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
                 <span className="text-sm font-semibold mb-2 block">
                   Imágenes (máx. {MAX_IMAGES}) <span className="font-normal text-ink/50">· {images.length}/{MAX_IMAGES}</span>
                 </span>
-                <div className="flex flex-wrap gap-3 mb-2">
-                  {images.map((url, i) => (
-                    <div key={url} className="relative h-16 w-16 rounded-xl overflow-hidden group">
-                      <img src={url} alt={`Imagen ${i + 1}${i === 0 ? ' (principal)' : ''}`} className="h-full w-full object-cover" />
-                      <button
-                        type="button"
-                        onClick={() => removeImage(url)}
-                        aria-label={`Quitar imagen ${i + 1}`}
-                        className="absolute inset-0 bg-ink/50 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center text-white transition"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  ))}
-                  {images.length < MAX_IMAGES && (
-                    <label className="h-16 w-16 rounded-xl border-2 border-dashed border-ink/20 flex items-center justify-center cursor-pointer hover:border-coral-400 transition focus-within:border-coral-500">
-                      <Upload size={18} className="text-ink/40" aria-hidden="true" />
-                      <span className="sr-only">Agregar imágenes</span>
-                      <input data-testid="product-images-input" type="file" accept="image/*" multiple onChange={handleImageUpload} className="sr-only" />
-                    </label>
-                  )}
-                </div>
-                <p className="text-xs text-ink/40">La primera imagen es la principal (tarjetas y vista previa al compartir).</p>
-                {uploading && <p className="text-xs text-ink/40">Subiendo imágenes…</p>}
+                <ImageOrderGrid
+                  images={images}
+                  max={MAX_IMAGES}
+                  onChange={setImages}
+                  onRemove={removeImage}
+                  onUpload={handleImageUpload}
+                  uploading={uploading}
+                  disabled={saving}
+                />
+                <p className="text-xs text-ink/40" data-testid="product-images-help">
+                  {images.length > 1 ? 'Arrastra las fotos o usa las flechas para ordenarlas. ' : ''}La primera es la principal (tarjetas, catálogo PDF y vista previa al compartir).
+                </p>
               </div>
 
               <label className="flex items-center gap-2 text-sm font-semibold">
