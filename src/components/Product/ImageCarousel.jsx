@@ -5,7 +5,7 @@ export default function ImageCarousel({ images = [], alt }) {
   const list = images.length ? images : [null]
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3">
       <div className="aspect-square rounded-3xl bg-sun-50 overflow-hidden border border-ink/5">
         {list[active] ? (
           <img src={list[active]} alt={alt} className="h-full w-full object-cover" />
@@ -16,7 +16,8 @@ export default function ImageCarousel({ images = [], alt }) {
         )}
       </div>
       {list.length > 1 && (
-        <div className="flex gap-2">
+        // V7 · FASE 3b: las miniaturas pasan a otra fila en vez de ensanchar la página en celulares
+        <div className="flex flex-wrap gap-2" data-testid="product-thumbnails">
           {list.map((img, idx) => (
             <button
               key={idx}

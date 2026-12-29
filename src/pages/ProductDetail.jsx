@@ -139,10 +139,11 @@ export default function ProductDetail() {
         </Link>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-10">
+      {/* V7 · FASE 3b: columnas que nunca superan el ancho de la pantalla (antes las miniaturas desbordaban en celulares) */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-10">
         <ImageCarousel images={product.images} alt={product.name} />
 
-        <div>
+        <div className="min-w-0 break-words">
           {/* V7 · FASE 3: aviso para el administrador si el producto está desactivado */}
           {user && product.is_active === false && (
             <p role="status" className="mb-3 flex items-center gap-2 rounded-2xl border-2 border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" data-testid="product-inactive-notice">
@@ -282,6 +283,13 @@ export default function ProductDetail() {
           <ProductGrid products={relatedProducts} />
         </section>
       )}
+
+      {/* V7 · FASE 3b: el mismo «Regresar al catálogo» de arriba (mismo destino y restauración), al final de la página */}
+      <div className="mt-10 flex justify-start">
+        <Link to={backToCatalog.to} state={backToCatalog.state} data-testid="back-to-catalog-bottom" className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-navy-500 hover:text-coral-700 hover:underline">
+          <ArrowLeft size={16} aria-hidden="true" /> Regresar al catálogo
+        </Link>
+      </div>
 
       {/* V7 · FASE 3: la MISMA ventana de variantes de las fichas, con la cantidad de pedido y sin «Ver más» */}
       {variantsOpen && (
