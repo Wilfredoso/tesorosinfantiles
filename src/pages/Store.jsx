@@ -229,6 +229,21 @@ export default function Store() {
   // Enlace a una categoría inexistente o inactiva: no se muestra como si estuviera vacía
   const categoryUnavailable = Boolean(category) && !categoriesLoading && !currentCategory
 
+  // Campo «Buscar…» de «Filtrar por» (lo usan el panel de escritorio y el de celular)
+  const SearchField = (
+    <div className="relative mb-2">
+      <input
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Buscar…"
+        aria-label="Buscar en la tienda"
+        className="input-field pl-9 text-sm"
+        data-testid="store-search"
+      />
+      <Search size={15} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40" />
+    </div>
+  )
+
   const FiltersPanel = (
     <>
       <FilterSection title="Edad">
@@ -315,7 +330,7 @@ export default function Store() {
       {/* V6-4: panel izquierdo (título, búsqueda y filtros) y panel derecho (cantidad, orden, PDF y cuadrícula) */}
       {/* Más ancho que container-page (max-w-6xl) para dar espacio a cuatro tarjetas junto al panel de filtros */}
       <div className="mx-auto w-full max-w-[1440px] px-4 pb-16 pt-2 sm:px-6 lg:px-8">
-        <div className="grid items-start gap-x-8 gap-y-4 lg:grid-cols-[250px_minmax(0,1fr)]">
+        <div className="grid items-start gap-x-8 gap-y-4 lg:grid-cols-[250px_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
           <div className="lg:col-start-1 lg:row-start-1">
             <h1 className="font-display font-bold text-3xl sm:text-4xl text-navy-500">
               {currentCategoryName || 'Tienda'}
@@ -336,16 +351,7 @@ export default function Store() {
               )}
             </div>
 
-            <div className="relative mb-2">
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar…"
-                aria-label="Buscar en la tienda"
-                className="input-field pl-9 text-sm"
-              />
-              <Search size={15} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40" />
-            </div>
+            {SearchField}
 
             {FiltersPanel}
           </aside>
@@ -428,20 +434,31 @@ export default function Store() {
       </div>
 
       {mobileFiltersOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-labelledby="store-filters-title">
           <div className="absolute inset-0 bg-ink/40" onClick={() => setMobileFiltersOpen(false)} />
-          <div className="absolute right-0 top-0 bottom-0 w-80 max-w-[85vw] bg-white p-5 overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display font-bold">Filtrar por</h2>
-              <button onClick={() => setMobileFiltersOpen(false)}><X size={20} /></button>
+          {/* V7 · FASE 2 (F2c): en el celular ocupa todo el ancho y el contenido va centrado; en tablet, panel lateral */}
+          <div className="absolute inset-y-0 right-0 w-full overflow-y-auto bg-white p-5 sm:w-96 sm:max-w-[85vw]" data-testid="store-filters-drawer">
+            <div className="mx-auto w-full max-w-md">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 id="store-filters-title" className="font-display font-bold">Filtrar por</h2>
+                <div className="flex items-center gap-3">
+                  {activeFilterCount > 0 && (
+                    <button onClick={clearFilters} className="flex items-center gap-1 text-xs font-semibold text-coral-700">
+                      <X size={12} aria-hidden="true" /> Limpiar
+                    </button>
+                  )}
+                  <button onClick={() => setMobileFiltersOpen(false)} aria-label="Cerrar filtros"><X size={20} /></button>
+                </div>
+              </div>
+              {SearchField}
+              {FiltersPanel}
+              <button
+                onClick={() => setMobileFiltersOpen(false)}
+                className="btn-primary w-full mt-4"
+              >
+                Ver {filtered.length} resultados
+              </button>
             </div>
-            {FiltersPanel}
-            <button
-              onClick={() => setMobileFiltersOpen(false)}
-              className="btn-primary w-full mt-4"
-            >
-              Ver {filtered.length} resultados
-            </button>
           </div>
         </div>
       )}
