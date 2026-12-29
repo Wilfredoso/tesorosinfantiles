@@ -7,7 +7,9 @@ import { useAddToCart } from '../../hooks/useAddToCart.js'
 
 // Diálogo que aparece al agregar desde el catálogo un producto con varias variantes.
 // No se agrega ninguna variante por defecto: hay que elegir una (o ir al detalle).
-export default function VariantDialog({ product, variants, onClose }) {
+// V7 · FASE 3: también lo usa el detalle del producto, con su «Cantidad de pedido» (quantity) y sin «Ver más»
+// (showDetailsLink = false), porque ya se está en el detalle. Desde las fichas se usa igual que antes.
+export default function VariantDialog({ product, variants, onClose, quantity = 1, showDetailsLink = true }) {
   const [selected, setSelected] = useState('')
   const addFromCatalog = useAddToCart()
   const titleId = useId()
@@ -15,7 +17,7 @@ export default function VariantDialog({ product, variants, onClose }) {
 
   const handleAdd = () => {
     if (!selected) return
-    if (addFromCatalog(product, selected)) onClose()
+    if (addFromCatalog(product, selected, quantity)) onClose()
   }
 
   return (
@@ -35,7 +37,14 @@ export default function VariantDialog({ product, variants, onClose }) {
       </div>
 
       <p className="mt-3 text-sm text-ink/70">
-        Existe más variantes de este producto que elegiste, ¿quieres ver más variantes para elegir?
+        {showDetailsLink
+          ? 'Existe más variantes de este producto que elegiste, ¿quieres ver más variantes para elegir?'
+          : 'Este producto tiene varias variantes: elige una para agregarla al carrito.'}
+        {quantity > 1 && (
+          <span className="mt-1 block font-semibold text-ink/80" data-testid="variant-dialog-qty">
+            Cantidad de pedido: {quantity}
+          </span>
+        )}
       </p>
 
       <div className="mt-4" role="radiogroup" aria-labelledby={groupId}>
@@ -63,14 +72,16 @@ export default function VariantDialog({ product, variants, onClose }) {
       </div>
 
       <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-        <Link
-          to={`/producto/${product.id}`}
-          onClick={onClose}
-          className="btn-secondary flex-1"
-          data-autofocus
-        >
-          Ver más
-        </Link>
+        {showDetailsLink && (
+          <Link
+            to={`/producto/${product.id}`}
+            onClick={onClose}
+            className="btn-secondary flex-1"
+            data-autofocus
+          >
+            Ver más
+          </Link>
+        )}
         <button
           type="button"
           onClick={handleAdd}

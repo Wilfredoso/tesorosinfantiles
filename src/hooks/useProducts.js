@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 
 // category:categories(*) — si la categoría es inactiva, la RLS (migración 008) no la expone al
@@ -36,10 +36,13 @@ export function useProduct(id) {
   const [product, setProduct] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [version, setVersion] = useState(0) // V7 · FASE 3: refetch() tras editar desde el detalle
+  const loadedId = useRef(null)
 
   useEffect(() => {
     let active = true
-    setLoading(true)
+    // Al volver a cargar el MISMO producto (refetch) no se muestra el indicador de carga: la página no parpadea
+    if (loadedId.current !== id) setLoading(true)
     supabase
       .from('products')
       .select(PRODUCT_SELECT)
@@ -48,15 +51,19 @@ export function useProduct(id) {
       .then(({ data, error }) => {
         if (!active) return
         if (error) setError(error)
-        else setProduct(data)
+        else {
+          setProduct(data)
+          loadedId.current = id
+        }
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [id])
+  }, [id, version])
 
-  return { product, loading, error }
+  const refetch = useCallback(() => setVersion((v) => v + 1), [])
+  return { product, loading, error, refetch }
 }
 
 // ---------------------------------------------------------------------------

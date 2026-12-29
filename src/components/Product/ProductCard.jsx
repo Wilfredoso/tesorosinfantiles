@@ -8,6 +8,7 @@ import StockBadge from '../UI/StockBadge.jsx'
 import ConditionBadge from '../UI/ConditionBadge.jsx'
 import CartIcon from '../UI/CartIcon.jsx'
 import VariantDialog from './VariantDialog.jsx'
+import Tooltip from '../UI/Tooltip.jsx'
 import { useAddToCart } from '../../hooks/useAddToCart.js'
 import PriceDisplay from '../UI/PriceDisplay.jsx'
 import { getPricing } from '../../lib/pricing.js'
@@ -166,21 +167,26 @@ export default function ProductCard({ product, number = null }) {
           >
             <Eye size={16} aria-hidden="true" /> Ver más
           </Link>
-          <button
-            onClick={handleAdd}
-            disabled={outOfStock}
-            className="inline-flex min-h-[2.5rem] w-11 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-coral-500 disabled:cursor-not-allowed disabled:opacity-45"
-            aria-label="Agregar al carrito"
-          >
-            <CartIcon size={18} />
-          </button>
+          {/* V7 · FASE 3: textos informativos al pasar el mouse (o con el teclado); los botones no cambian */}
+          <Tooltip text="Agregar al carrito" className="shrink-0">
+            <button
+              onClick={handleAdd}
+              disabled={outOfStock}
+              className="inline-flex min-h-[2.5rem] w-11 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-coral-500 disabled:cursor-not-allowed disabled:opacity-45"
+              aria-label="Agregar al carrito"
+            >
+              <CartIcon size={18} />
+            </button>
+          </Tooltip>
           {/* Consulta por WhatsApp con el detalle de ESTE producto */}
-          <WhatsappButton
-            message={buildProductWhatsAppMessage(product)}
-            className="!min-h-[2.5rem] !w-11 shrink-0 !gap-0 !rounded-xl !bg-green-700 !p-0 hover:!bg-green-800 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-coral-500"
-          >
-            <span className="sr-only">Consultar por WhatsApp sobre {product.name}</span>
-          </WhatsappButton>
+          <Tooltip text="Solicitar Por WhatsApp" align="end" className="shrink-0">
+            <WhatsappButton
+              message={buildProductWhatsAppMessage(product)}
+              className="!min-h-[2.5rem] !w-11 shrink-0 !gap-0 !rounded-xl !bg-green-700 !p-0 hover:!bg-green-800 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-coral-500"
+            >
+              <span className="sr-only">Consultar por WhatsApp sobre {product.name}</span>
+            </WhatsappButton>
+          </Tooltip>
         </div>
       </div>
 

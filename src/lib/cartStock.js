@@ -35,3 +35,6 @@ export function allocateStock(items = [], stockById = new Map()) {
   }
   return out
 }
+
+// V7 · FASE 3: unidades a agregar desde el catálogo o el detalle (mínimo 1, sin pasar el stock que queda).
+export const unitsToAdd = (stock, inCart, quantity = 1) => Math.max(1, Math.min(Math.trunc(Number(quantity)) || 1, Number(stock) - Number(inCart)))

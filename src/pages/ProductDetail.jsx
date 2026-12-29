@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { ArrowLeft, ChevronRight, Minus, Plus } from 'lucide-react'
+import { ArrowLeft, ChevronRight, EyeOff, Minus, Pencil, Plus } from 'lucide-react'
 import { useProduct, useProducts } from '../hooks/useProducts.js'
 import { buildProductWhatsAppMessage } from '../lib/whatsapp.js'
 import { formatProductAge } from '../lib/ageGroups.js'
-import { parseVariants } from '../lib/variants.js'
+import { addToCartAction, parseVariants } from '../lib/variants.js'
 import PriceDisplay from '../components/UI/PriceDisplay.jsx'
 import { getPricing } from '../lib/pricing.js'
 import { useNow } from '../hooks/useNow.js'
@@ -23,12 +23,22 @@ import { categorySlug } from '../lib/categories.js'
 import { availableToAdd, clampQuantity } from '../lib/quantity.js'
 import { productUnitsInCart } from '../lib/cartStock.js'
 import { catalogReturnTarget, readCatalogSnapshot, rememberOpenedProduct } from '../lib/catalogNav.js'
+import { useAuth } from '../context/AuthContext.jsx'
+import { useAddToCart } from '../hooks/useAddToCart.js'
+import VariantDialog from '../components/Product/VariantDialog.jsx'
+
+// V7 · FASE 3: el formulario «Editar producto» se descarga solo cuando un administrador lo abre
+const ProductQuickEdit = lazy(() => import('../components/Admin/ProductQuickEdit.jsx'))
 
 export default function ProductDetail() {
   const { id } = useParams()
-  const { product, loading } = useProduct(id)
+  const { product, loading, refetch } = useProduct(id)
+  const { user } = useAuth() // administrador autenticado (la tienda no tiene cuentas de clientes)
+  const addFromCatalog = useAddToCart() // misma forma de agregar que el icono del carrito de las fichas
+  const [editing, setEditing] = useState(false)
+  const [variantsOpen, setVariantsOpen] = useState(false)
   const { products: related } = useProducts()
-  const { addItem, items } = useCart()
+  const { items } = useCart()
 
   const [variant, setVariant] = useState('')
   const [quantity, setQuantity] = useState(1)
@@ -39,6 +49,8 @@ export default function ProductDetail() {
     setQuantity(1)
     setQtyText('1')
     setVariant('')
+    setEditing(false)
+    setVariantsOpen(false)
     rememberOpenedProduct(id) // V7-3b: al volver, la Tienda muestra este producto
   }, [id])
 
@@ -79,18 +91,22 @@ export default function ProductDetail() {
   const soldOut = product.stock <= 0
   const allInCart = !soldOut && available === 0
 
+  // V7 · FASE 3: mismas reglas que el icono del carrito de las fichas (ProductCard), con la cantidad de pedido:
+  //   sin variantes → directo · una variante → directo con esa variante
+  //   dos o más → la variante elegida en «Elige una opción», o la MISMA ventana de las fichas (VariantDialog)
   const handleAdd = () => {
-    if (variantOptions.length && !variant) {
-      toast.error('Selecciona una variante')
-      return
-    }
     if (available <= 0) {
       toast.error(soldOut ? 'Producto sin stock' : 'Ya tienes en el carrito todo el stock disponible')
       return
     }
     const qty = clampQuantity(qtyText, available) // por si se pulsa el botón sin salir del campo
-    addItem(product, qty, variant || null)
-    toast.success(`${product.name} agregado al carrito`)
+    const action = addToCartAction(variantOptions, variant)
+    if (action.choose) {
+      setQty(qty)
+      setVariantsOpen(true)
+      return
+    }
+    addFromCatalog(product, action.variant, qty)
   }
 
   const relatedProducts = related
@@ -127,10 +143,31 @@ export default function ProductDetail() {
         <ImageCarousel images={product.images} alt={product.name} />
 
         <div>
-          {product.category?.name && (
-            <span className="text-xs font-bold rounded-full bg-mint-100 text-mint-600 px-3 py-1">
-              {product.category.name}
-            </span>
+          {/* V7 · FASE 3: aviso para el administrador si el producto está desactivado */}
+          {user && product.is_active === false && (
+            <p role="status" className="mb-3 flex items-center gap-2 rounded-2xl border-2 border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800" data-testid="product-inactive-notice">
+              <EyeOff size={16} aria-hidden="true" /> Este producto está inactivo: los clientes no lo ven.
+            </p>
+          )}
+          {(product.category?.name || user) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {product.category?.name && (
+                <span className="text-xs font-bold rounded-full bg-mint-100 text-mint-600 px-3 py-1">
+                  {product.category.name}
+                </span>
+              )}
+              {/* V7 · FASE 3: solo administradores; abre el MISMO formulario de Administración → Productos */}
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border-2 border-navy-500/20 bg-white px-3 py-0.5 text-xs font-bold text-navy-500 transition hover:border-navy-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-coral-500"
+                  data-testid="product-edit-button"
+                >
+                  <Pencil size={12} aria-hidden="true" /> Editar producto
+                </button>
+              )}
+            </div>
           )}
           <div className="flex items-center gap-2 mt-3 flex-wrap">
             <h1 className="font-display font-bold text-3xl">{product.name}</h1>
@@ -174,7 +211,7 @@ export default function ProductDetail() {
           <div className="mt-6 rounded-3xl border border-ink/10 bg-white p-4 sm:p-5" data-testid="purchase-panel">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div role="group" aria-labelledby="qty-label" className="shrink-0">
-                <span id="qty-label" className="mb-1.5 block text-sm font-bold text-ink/80">Cantidad</span>
+                <span id="qty-label" className="mb-1.5 block text-sm font-bold text-ink/80">Cantidad de pedido</span>
                 <div className="flex items-center gap-1 rounded-full border-2 border-ink/10 p-1">
                   <button
                     type="button"
@@ -244,6 +281,25 @@ export default function ProductDetail() {
           <h2 className="font-display font-bold text-2xl mb-6">También te puede interesar</h2>
           <ProductGrid products={relatedProducts} />
         </section>
+      )}
+
+      {/* V7 · FASE 3: la MISMA ventana de variantes de las fichas, con la cantidad de pedido y sin «Ver más» */}
+      {variantsOpen && (
+        <VariantDialog product={product} variants={variantOptions} quantity={quantity} showDetailsLink={false} onClose={() => setVariantsOpen(false)} />
+      )}
+
+      {/* V7 · FASE 3: el MISMO formulario «Editar producto» del panel (solo administradores) */}
+      {user && editing && (
+        <Suspense fallback={null}>
+          <ProductQuickEdit
+            product={product}
+            onClose={() => setEditing(false)}
+            onSaved={() => {
+              setEditing(false)
+              refetch() // la ficha pública muestra los cambios al instante
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )
