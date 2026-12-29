@@ -143,14 +143,28 @@ export const DETECTED_FILTERS = [
 
 const CANDIDATE_FIELDS = 'id,source_item_id,source,ordinal,kind,name,description,price,age_groups,min_age_months,max_age_months,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin'
 
+// V7 · FASE 5: «Desc. Catálogo PDF» (migración 032). Se pide junto con la ficha; si la columna aún no existe
+// la consulta se repite sin ella (el panel de Facebook sigue funcionando antes de ejecutar la 032).
+let catalogDescColumn = true
+export async function withCatalogDesc(build) {
+  if (catalogDescColumn) {
+    const res = await build(',catalog_description')
+    if (!res.error || !['42703', 'PGRST204'].includes(res.error.code)) return res
+    catalogDescColumn = false
+  }
+  return build('')
+}
+
 export async function candidatesFor(itemIds, client = supabase) {
   const map = new Map()
   if (!itemIds.length) return map
-  const { data, error } = await client
-    .from('meta_candidates')
-    .select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id,dup_group_id,dup_excluded,description_emojis,imported_at`)
-    .in('source_item_id', itemIds)
-    .order('ordinal', { ascending: true })
+  const { data, error } = await withCatalogDesc((extra) =>
+    client
+      .from('meta_candidates')
+      .select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id,dup_group_id,dup_excluded,description_emojis,imported_at${extra}`)
+      .in('source_item_id', itemIds)
+      .order('ordinal', { ascending: true }),
+  )
   if (error) throw error
   for (const c of data || []) map.set(c.source_item_id, [...(map.get(c.source_item_id) || []), c])
   return map
@@ -235,16 +249,18 @@ export async function loadCategories(client = supabase) {
 }
 
 export async function listCandidates({ status = 'incomplete', source = 'all', reviewed = 'all', q = '', page = 1, pageSize = ITEMS_PAGE_SIZE }, client = supabase) {
-  let query = client
-    .from('meta_candidates')
-    .select('id,source_item_id,source,ordinal,kind,name,description,price,age_groups,min_age_months,max_age_months,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error,discard_reason,duplicate_of,duplicate_resolved_at,dup_group_id,dup_excluded,description_emojis', { count: 'exact' })
-    .eq('status', status)
-  if (source !== 'all') query = query.eq('source', source)
-  if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
-  else if (reviewed === 'no') query = query.is('reviewed_at', null)
-  if (q.trim()) query = query.ilike('name', likePattern(q))
   const from = (Math.max(1, page) - 1) * pageSize
-  const { data, error, count } = await query.order('created_at', { ascending: false }).order('ordinal', { ascending: true }).order('id').range(from, from + pageSize - 1)
+  const { data, error, count } = await withCatalogDesc((extra) => {
+    let query = client
+      .from('meta_candidates')
+      .select(`id,source_item_id,source,ordinal,kind,name,description,price,age_groups,min_age_months,max_age_months,width_cm,length_cm,category_hint,category_id,stock,condition,condition_detail,variant,photo_ids,suggested_photo_ids,issues,status,reviewed_at,reviewed_by,origin,created_at,selected,product_id,imported_at,import_error,discard_reason,duplicate_of,duplicate_resolved_at,dup_group_id,dup_excluded,description_emojis${extra}`, { count: 'exact' })
+      .eq('status', status)
+    if (source !== 'all') query = query.eq('source', source)
+    if (reviewed === 'yes') query = query.not('reviewed_at', 'is', null)
+    else if (reviewed === 'no') query = query.is('reviewed_at', null)
+    if (q.trim()) query = query.ilike('name', likePattern(q))
+    return query.order('created_at', { ascending: false }).order('ordinal', { ascending: true }).order('id').range(from, from + pageSize - 1)
+  })
   if (error) throw error
   const rows = data || []
   // Publicación o producto del catálogo de cada ficha (texto, fotos y enlace)
@@ -595,7 +611,8 @@ export async function loadDuplicateGroups({ scope = 'all', state = 'pending', q 
   const cands = new Map()
   const items = new Map()
   for (let i = 0; i < ids.length; i += 100) {
-    const { data, error } = await client.from('meta_candidates').select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id,dup_group_id,dup_excluded,description_emojis`).in('id', ids.slice(i, i + 100))
+    const part = ids.slice(i, i + 100)
+    const { data, error } = await withCatalogDesc((extra) => client.from('meta_candidates').select(`${CANDIDATE_FIELDS},discard_reason,duplicate_of,duplicate_resolved_at,product_id,dup_group_id,dup_excluded,description_emojis${extra}`).in('id', part))
     if (error) throw error
     ;(data || []).forEach((c) => cands.set(c.id, c))
   }

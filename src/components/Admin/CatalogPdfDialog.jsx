@@ -100,7 +100,7 @@ export default function CatalogPdfDialog({ filters = null, filtersSummary = '', 
       <h2 id="catalog-pdf-title" className="font-display text-xl font-bold">
         Catálogo PDF
       </h2>
-      <p className="mt-1 text-sm text-ink/60">Incluye nombre, imagen principal, condición, precio vigente, oferta o promoción, variante, dimensiones y edad.</p>
+      <p className="mt-1 text-sm text-ink/60">Productos de la A a la Z con nombre (enlace a su página), imagen principal, condición, precio vigente, oferta o promoción, «Desc. Catálogo PDF», edad, variante y dimensiones.</p>
 
       {error ? (
         <p role="alert" className="mt-4 rounded-xl bg-coral-50 p-3 text-sm font-semibold text-coral-700">

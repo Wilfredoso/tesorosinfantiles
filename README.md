@@ -68,6 +68,8 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    `max_age_months`) y convierte los grupos etarios anteriores. **Ejecútala antes de desplegar.**
    La `031_v7_admin_product_counts.sql` (V7 · FASE 4) agrega la función de solo lectura que cuenta los productos
    por categoría en Administración → Productos.
+   La `032_v7_catalog_pdf.sql` (V7 · FASE 5) agrega «Desc. Catálogo PDF» (productos y Facebook → Revisar producto),
+   el texto «Tienda online» del encabezado del PDF y hace que la importación de Facebook copie el resumen. **Ejecútala antes de desplegar.**
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.

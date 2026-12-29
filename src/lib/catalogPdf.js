@@ -17,6 +17,13 @@
 // del pie salen de Configuración → «Catálogo PDF» (store_settings, migración 019); el logo es el
 // «Logo del encabezado» (store_settings.site_logo_url). La selección de productos, los datos de cada
 // ficha, la consulta por bloques y el nombre de archivo NO cambian.
+//
+// V7 · FASE 5 — Orden A–Z (español, sin distinguir mayúsculas ni tildes, Ñ tras N, «2» antes que «10»);
+// «Desc. Catálogo PDF» (products.catalog_description, migración 032) bajo el precio y antes de Edad (máx. 4
+// líneas, se acorta para que Edad/Variante/Dimensión se vean siempre); nombre con enlace a la ficha pública;
+// «Pedidos al Num.» (encabezado) y «Pedidos al Número» (pie) con enlace a wa.me (número de Configuración →
+// Tienda); título centrado y «Tienda online» (catalog_pdf_store_text) con enlace a /tienda. Los enlaces se
+// escriben como anotaciones del PDF: funcionan en el archivo descargado.
 import { supabase } from './supabase.js'
 import { PRODUCT_SELECT } from '../hooks/useProducts.js'
 import { filterCatalog } from './catalogFilters.js'
@@ -26,6 +33,8 @@ import { badgeLabelFor, formatDimensions } from './productDetails.js'
 import { parseVariants } from './variants.js'
 import { AGE_GROUPS, formatProductAge } from './ageGroups.js'
 import { CONDITION_USED } from './conditions.js'
+import { getSiteUrl, getProductUrl } from './siteUrl.js'
+import { formatWhatsappDisplay } from './storeSettings.js'
 
 export const CATALOG_OPTIONS = {
   ALL: 'all',
@@ -74,6 +83,34 @@ export function selectCatalogProducts(products, option, filters = null, now = Da
   return [...products]
 }
 
+// V7 · FASE 5 — Orden alfabético A–Z del catálogo (antes de repartir en páginas). Collator del español:
+// ignora mayúsculas y tildes («árbol» = «Arbol»), ordena la Ñ después de la N y compara los números por su
+// valor («Bloques 2» antes que «Bloques 10»). Desempate estable por id. Devuelve una lista nueva.
+const NAME_COLLATOR = new Intl.Collator('es', { sensitivity: 'base', numeric: true, ignorePunctuation: false })
+export function sortCatalogProducts(products = []) {
+  return [...products].sort(
+    (a, b) => NAME_COLLATOR.compare(String(a?.name ?? '').trim(), String(b?.name ?? '').trim()) || String(a?.id ?? '').localeCompare(String(b?.id ?? '')),
+  )
+}
+
+// V7 · FASE 5 — Número de WhatsApp para el enlace: solo dígitos (sin espacios, guiones, paréntesis ni «+»),
+// con el código de país tal como está configurado. Inválido o vacío → null (el PDF omite el bloque).
+export function whatsappDigits(number) {
+  const digits = String(number ?? '').replace(/[\s\-()+.]/g, '')
+  return /^\d{8,15}$/.test(digits) ? digits : null
+}
+export const whatsappChatUrl = (number) => {
+  const d = whatsappDigits(number)
+  return d ? `https://wa.me/${d}` : null
+}
+
+// Un texto con a lo sumo `max` líneas: los saltos de línea sobrantes se convierten en espacios.
+export function limitLines(text, max = 2) {
+  const parts = String(text ?? '').replace(/\r\n?/g, '\n').split('\n')
+  if (parts.length <= max) return parts.join('\n')
+  return [...parts.slice(0, max - 1), parts.slice(max - 1).join(' ')].join('\n')
+}
+
 // V6-2 — Grupos etarios del producto, en el orden de la Tienda (0-12 meses … 5-6 años); los valores que no
 // estén en esa lista se conservan al final. Sin grupos: lista vacía (en el PDF no se inventa «Todas las edades»).
 export function ageGroupsOf(product) {
@@ -95,7 +132,12 @@ export function catalogEntry(product, now = Date.now()) {
   if (pricing.description) offer.push(pricing.description)
   if (pricing.endsAt) offer.push(`Hasta el ${formatEndAt(pricing.endsAt)}`)
   return {
+    id: product.id ?? null,
     name: product.name || '',
+    // V7 · FASE 5: ficha pública del producto (URL pública configurada + id real)
+    url: product.id ? getProductUrl(product.id) : null,
+    // V7 · FASE 5: «Desc. Catálogo PDF» (vacío = no se imprime). Los saltos de línea se respetan.
+    catalogDesc: String(product.catalog_description ?? '').trim() || null,
     image: (product.images || []).find(Boolean) || null,
     condition: pricing.badgeCondition ? badgeLabelFor(product, pricing.badgeCondition) : null,
     price: formatBs(pricing.unitPrice),
@@ -134,7 +176,10 @@ export const pageLabel = (n, total) => `Página ${n} de ${total}`
 // Ajuste de línea por palabras con una función measure(texto) → ancho. Las palabras más largas que el
 // ancho se cortan por caracteres (nunca sobresalen).
 export function wrapText(text, width, measure) {
-  const words = String(text ?? '').split(/\s+/).filter(Boolean)
+  // V7 · FASE 5: los saltos de línea del texto se respetan (cada párrafo se ajusta por separado)
+  const raw = String(text ?? '')
+  if (raw.includes('\n')) return raw.split('\n').flatMap((p) => wrapText(p, width, measure))
+  const words = raw.split(/\s+/).filter(Boolean)
   const lines = []
   let cur = ''
   const pushLong = (word) => {
@@ -204,11 +249,34 @@ export function fitFooterText(text, width, measure) {
   return three.truncated ? fitTextLines(text, width, measure, { maxLines: 4, sizes: [6.2, 6, 5.8] }) : three
 }
 
+// V7 · FASE 5 — Bloque WhatsApp del pie: «Pedidos al Número» (1–2 líneas) y el número en su propia línea.
+export function fitWhatsappFooter(wa, width, measure) {
+  if (!wa) return { size: 8, lines: [], truncated: false }
+  const label = pdfSafe(wa.footerLabel)
+  const number = pdfSafe(wa.display)
+  for (const size of [8, 7.5, 7, 6.5, 6.2, 6]) {
+    const labelLines = wrapText(label, width, (t) => measure(t, size))
+    if (labelLines.length <= 2 && measure(number, size) <= width) return { size, lines: [...labelLines, number], truncated: false }
+  }
+  return fitTextLines(`${label} ${number}`, width, measure, { maxLines: 3, sizes: [6] })
+}
+
+// V7 · FASE 5 — Alto que necesitan Edad, Variante y Dimensión al pie del texto de la ficha (mismas medidas
+// que las usa la ficha: 7 pt, interlineado 1,22, 0,3 mm de separación). El resumen usa solo el espacio restante.
+export function cardTailHeight(entry, width, measure, { size = 7, leading = 1.22, gap = 0.3 } = {}) {
+  const lh = size * 0.3528 * leading
+  const count = (t, max) => (t ? Math.min(max, Math.max(1, wrapText(pdfSafe(t), width, (x) => measure(x, size)).length)) : 0)
+  const blocks = [count(entry.age && `Edad: ${entry.age}`, 2), count(entry.variant && `Variante: ${entry.variant}`, 2), count(entry.dimensions && `Dimensión: ${entry.dimensions}`, 1)]
+  return blocks.reduce((h, n) => (n ? h + gap + lh * n : h), 0) + 0.01
+}
+
 export const DEFAULT_BRANDING = Object.freeze({
   name: 'TESOROS INFANTILES ABBY',
   slogan: '',
   footer: ['Compra segura', 'Envíos a toda Bolivia', 'Atención personalizada'],
   logoUrl: null,
+  storeText: '', // V7 · FASE 5
+  whatsapp: null, // V7 · FASE 5: número (como está en Configuración → Tienda); null = sin bloque
 })
 
 // Datos de marca desde store_settings (normalizeSettings). Un nombre vacío se respeta (el PDF no dibuja título).
@@ -219,7 +287,18 @@ export function brandingFromSettings(settings = {}) {
     slogan: str(settings.catalog_pdf_slogan, DEFAULT_BRANDING.slogan).trim(),
     footer: [1, 2, 3].map((n, i) => str(settings[`catalog_pdf_footer_${n}`], DEFAULT_BRANDING.footer[i]).trim()),
     logoUrl: settings.site_logo_url || null,
+    storeText: limitLines(str(settings.catalog_pdf_store_text, '').trim(), 2),
+    // Celular / WhatsApp de la tienda (no hay un campo aparte para el PDF)
+    whatsapp: whatsappDigits(settings.whatsapp_number),
   }
+}
+
+// V7 · FASE 5 — Textos de WhatsApp del PDF; null si no hay número válido.
+export function whatsappPdfInfo(number) {
+  const digits = whatsappDigits(number)
+  if (!digits) return null
+  const display = formatWhatsappDisplay(digits)
+  return { digits, display, url: `https://wa.me/${digits}`, header: `Pedidos al Num. ${display}`, footerLabel: 'Pedidos al Número' }
 }
 
 // ---------------------------------------------------------------------------
@@ -306,6 +385,7 @@ const C = {
   pinkLight: [252, 208, 224],
   pink: [226, 74, 134],
   yellow: [255, 214, 102],
+  green: [37, 211, 102], // V7 · FASE 5: WhatsApp
 }
 const PT = 0.3528 // mm por punto tipográfico
 const FONT = 'helvetica'
@@ -319,7 +399,10 @@ export const catalogFileName = (date = new Date()) => {
 export async function buildCatalogPdf(products, { title, subtitle = '', storeName = 'Tesoros Infantiles', branding = null, now = Date.now(), onProgress } = {}) {
   const { jsPDF } = await import('jspdf')
   const brand = { ...DEFAULT_BRANDING, ...(branding || {}) }
-  const entries = products.map((p) => catalogEntry(p, now))
+  // V7 · FASE 5: A–Z antes de repartir en páginas (foto, precio, resumen, edad y enlace van con su ficha)
+  const entries = sortCatalogProducts(products).map((p) => catalogEntry(p, now))
+  const wa = whatsappPdfInfo(brand.whatsapp)
+  const storeUrl = `${getSiteUrl()}/tienda`
   const images = await loadAll(entries.map((e) => e.image), (d, t) => onProgress?.({ step: 'images', done: d, total: t }))
   const logo = brand.logoUrl ? await loadImageData(brand.logoUrl, { px: LOGO_PX, format: 'png' }) : null
   if (brand.logoUrl && !logo) onProgress?.({ step: 'logo-failed' })
@@ -339,6 +422,10 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
   const text = (t, x, y, { size = 8, style = 'normal', color = C.ink, align = 'left' } = {}) => {
     doc.setFont(FONT, style).setFontSize(size).setTextColor(...color)
     doc.text(t, x, y, { align })
+  }
+  // V7 · FASE 5: zona clicable (anotación de enlace del PDF)
+  const link = (x, y, w, h, url) => {
+    if (url && w > 0 && h > 0) doc.link(x, y, w, h, { url })
   }
 
   // ---- Adornos -------------------------------------------------------------
@@ -428,6 +515,19 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       fill(color)
       ;[-1.4, 0, 1.4].forEach((dx) => doc.circle(x + dx, y - 0.4, 0.35, 'F'))
     },
+    // V7 · FASE 5: WhatsApp (círculo verde con globo y auricular blancos)
+    whatsapp(x, y, r = 2.3) {
+      fill(C.green)
+      doc.circle(x, y, r, 'F')
+      stroke(C.white, r * 0.16)
+      doc.circle(x, y - r * 0.04, r * 0.6, 'S')
+      doc.lines([[-r * 0.32, r * 0.42], [r * 0.5, -r * 0.14]], x - r * 0.38, y + r * 0.42, [1, 1], 'S')
+      fill(C.white)
+      doc.circle(x - r * 0.2, y - r * 0.18, r * 0.13, 'F')
+      doc.circle(x + r * 0.2, y + r * 0.18, r * 0.13, 'F')
+      doc.setLineWidth(r * 0.14)
+      doc.line(x - r * 0.2, y - r * 0.18, x + r * 0.2, y + r * 0.18)
+    },
     gift(x, y, s, color = C.border) {
       stroke(color, 0.5)
       doc.rect(x - 3 * s, y - 1.5 * s, 6 * s, 4.5 * s, 'S')
@@ -450,7 +550,34 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
   const modalityFit = fitTextLines(pdfSafe(title), INFO.w - 13, measure('bold'), { maxLines: 2, sizes: [9, 8.5, 8, 7.5] })
   const countText = `${entries.length} producto${entries.length === 1 ? '' : 's'}`
   const modalityLh = modalityFit.size * PT * 1.15
-  INFO.h = 6.5 + modalityLh * (modalityFit.lines.length - 1) + 4 + 3 + 6 + 6 + 4.5
+  // V7 · FASE 5: línea «Pedidos al Num. …» después de la hora (solo con número configurado)
+  const waHeaderFit = wa ? fitTextLines(pdfSafe(wa.header), INFO.w - 13, measure('bold'), { sizes: [7.5, 7, 6.5, 6] }) : null
+  INFO.h = 6.5 + modalityLh * (modalityFit.lines.length - 1) + 4 + 3 + 6 + 6 + 4.5 + (waHeaderFit ? 6 : 0)
+
+  // V7 · FASE 5: «Tienda online» (hasta 2 líneas, 1 pt más que el lema; sin lema, 12 pt), azul oscuro y negrita
+  const storeText = pdfSafe(brand.storeText)
+  const storeBase = (sloganFit ? sloganFit.size : 11) + 1
+  const storeFit = storeText
+    ? fitTextLines(storeText, TITLE.w, measure('bold'), { maxLines: 2, sizes: [storeBase, storeBase - 1, storeBase - 2, storeBase - 3].filter((z) => z >= 7) })
+    : null
+  // Bloque vertical nombre → tienda online → cinta. Sin «Tienda online» se conservan las posiciones de V7-4.
+  const nameLh = nameFit ? nameFit.size * PT * 1.02 : 0
+  const storeLh = storeFit ? storeFit.size * PT * 1.2 : 0
+  const RIBBON_H = 9
+  let nameTop
+  let storeTop = 0
+  let ribbonY
+  if (!storeFit) {
+    nameTop = nameFit ? 25 - (nameLh * nameFit.lines.length) / 2 : 0
+    ribbonY = nameFit ? 43 : 25.5
+  } else {
+    const nameH = nameFit ? nameLh * nameFit.lines.length : 0
+    const storeH = storeLh * storeFit.lines.length
+    const total = nameH + (nameFit ? 1.6 : 0) + storeH + (sloganFit ? 2.2 + RIBBON_H : 0)
+    nameTop = Math.max(8, Math.min(LOGO.cy - total / 2, 54 - total))
+    storeTop = nameTop + nameH + (nameFit ? 1.6 : 0)
+    ribbonY = storeTop + storeH + 2.2
+  }
 
   const header = () => {
     // Logo del encabezado en un círculo blanco; sin logo: iniciales del nombre (o una estrella)
@@ -469,17 +596,23 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       else star(LOGO.cx, LOGO.cy, 9)
     }
 
-    // Nombre (hasta 2 líneas, tamaño automático) y cinta azul con el lema
-    const ribbonY = nameFit ? 43 : 25.5
+    // Nombre (hasta 2 líneas, tamaño automático) — V7 · FASE 5: centrado entre el logo y el cuadro informativo
     if (nameFit) {
-      const lh = nameFit.size * PT * 1.02
-      const blockH = lh * nameFit.lines.length
-      const firstBase = 25 - blockH / 2 + lh * 0.78
-      nameFit.lines.forEach((l, i) => text(l, TITLE.x, firstBase + i * lh, { size: nameFit.size, style: 'bold', color: C.title }))
+      const lh = nameLh
+      const firstBase = nameTop + lh * 0.78
+      nameFit.lines.forEach((l, i) => text(l, TITLE.x + TITLE.w / 2, firstBase + i * lh, { size: nameFit.size, style: 'bold', color: C.title, align: 'center' }))
     }
+    // V7 · FASE 5: «Tienda online» alineado a la izquierda, con enlace a la Tienda en todo el texto
+    if (storeFit) {
+      const first = storeTop + storeLh * 0.8
+      storeFit.lines.forEach((l, i) => text(l, TITLE.x, first + i * storeLh, { size: storeFit.size, style: 'bold', color: C.navy }))
+      const widest = Math.max(...storeFit.lines.map((l) => measure('bold')(l, storeFit.size)))
+      link(TITLE.x, storeTop, widest, storeLh * storeFit.lines.length, storeUrl)
+    }
+    // Cinta azul con el lema
     if (sloganFit) {
       fill(C.ribbon)
-      doc.roundedRect(TITLE.x, ribbonY, TITLE.w, 9, 4.5, 4.5, 'F')
+      doc.roundedRect(TITLE.x, ribbonY, TITLE.w, RIBBON_H, 4.5, 4.5, 'F')
       star(TITLE.x + 5.5, ribbonY + 4.5, 2.6)
       text(sloganFit.lines[0], TITLE.x + 10.5, ribbonY + 4.5 + sloganFit.size * PT * 0.35, { size: sloganFit.size, style: 'bold', color: C.white })
     }
@@ -506,6 +639,13 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     y += 6
     icon.clock(ix, y - 1)
     text(time, tx, y, { size: 7.5, color: C.ink })
+    // V7 · FASE 5: WhatsApp de la tienda (toda la línea abre el chat)
+    if (waHeaderFit) {
+      y += 6
+      icon.whatsapp(ix, y - 1, 2.2)
+      text(waHeaderFit.lines[0], tx, y, { size: waHeaderFit.size, style: 'bold', color: C.navy })
+      link(INFO.x + 2.5, y - 4, INFO.w - 5, 5.6, wa.url)
+    }
 
     // «Con filtros actuales»: descripción de los filtros (una línea)
     if (subtitle) {
@@ -517,11 +657,12 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
   // ---- Pie: franja rosa/amarilla, 3 bloques configurables y «Página X de Y» --------
   const ITEMS = { x: PAGE.margin, w: 153 }
   const PILL = { x: 165, y: 278.5, w: 35, h: 11 }
-  const footerItems = footerLayout(brand.footer, ITEMS).map((it) => ({
+  // V7 · FASE 5: 4.º bloque «Pedidos al Número» + número (después de «Atención personalizada»)
+  const footerItems = footerLayout([...brand.footer, wa ? `${wa.footerLabel} ${wa.display}` : ''], { x: ITEMS.x, width: ITEMS.w }).map((it) => ({
     ...it,
-    fit: fitFooterText(it.text, it.w - 13.5, measure('bold')),
+    fit: it.slot === 3 ? fitWhatsappFooter(wa, it.w - 13.5, measure('bold')) : fitFooterText(it.text, it.w - 13.5, measure('bold')),
   }))
-  const FOOTER_ICONS = [icon.shield, icon.truck, icon.chat]
+  const FOOTER_ICONS = [icon.shield, icon.truck, icon.chat, (x, y) => icon.whatsapp(x, y, 3.3)]
   const wave = (y0, amp, color, period = 35) => {
     const segs = []
     const n = Math.ceil(PAGE.w / period)
@@ -546,6 +687,7 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       const lh = it.fit.size * PT * 1.15
       const first = cy - (lh * it.fit.lines.length) / 2 + lh * 0.78
       it.fit.lines.forEach((l, k) => text(l, it.x + 12.5, first + k * lh, { size: it.fit.size, style: 'bold', color: C.navy }))
+      if (it.slot === 3) link(it.x + 1.5, cy - 5.5, it.w - 2, 11, wa.url) // icono y texto abren el chat
     })
     fill(C.pink)
     doc.roundedRect(PILL.x, PILL.y, PILL.w, PILL.h, PILL.h / 2, PILL.h / 2, 'F')
@@ -615,7 +757,10 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     const maxY = y + cardH - 2
     const name = fitTextLines(pdfSafe(e.name), tw, measure('bold'), { maxLines: 2, sizes: [9.5, 9, 8.5] })
     let ty = y + 3
+    const nameTop = ty
     ty = lines(null, tx, ty, tw, { size: name.size, style: 'bold', color: C.navy, max: 2, maxY, preSplit: name.lines })
+    // V7 · FASE 5: todo el nombre enlaza a la ficha pública del producto
+    if (e.url && ty > nameTop) link(tx, nameTop, Math.max(...name.lines.map((l) => measure('bold')(l, name.size))), ty - nameTop, e.url)
     // Precio vigente en rojo (+ precio anterior tachado si hay oferta o promoción vigente)
     const py = ty + 5.4
     text(e.price, tx, py, { size: 13, style: 'bold', color: C.red })
@@ -631,6 +776,11 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       ty = sameLine ? py + 1 : sy + 0.8
     } else ty = py + 1
     if (e.offer) ty = lines(e.offer, tx, ty, tw, { size: 6.8, style: 'bold', color: C.coral, max: 2, maxY })
+    // V7 · FASE 5: «Desc. Catálogo PDF» (máx. 4 líneas). Se acorta para que Edad, Variante y Dimensión quepan.
+    if (e.catalogDesc) {
+      const after = cardTailHeight(e, tw, measure('normal'))
+      ty = lines(e.catalogDesc, tx, ty + 0.3, tw, { size: 6.8, color: C.ink, max: 4, maxY: maxY - after })
+    }
     if (e.age) ty = lines(`Edad: ${e.age}`, tx, ty + 0.3, tw, { size: 7, color: C.ink, max: 2, maxY })
     if (e.variant) ty = lines(`Variante: ${e.variant}`, tx, ty + 0.3, tw, { size: 7, color: C.ink, max: 2, maxY })
     if (e.dimensions) lines(`Dimensión: ${e.dimensions}`, tx, ty + 0.3, tw, { size: 7, color: C.soft, max: 1, maxY })

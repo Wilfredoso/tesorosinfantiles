@@ -3,7 +3,7 @@ import toast from 'react-hot-toast'
 import { X, Save, Loader2, ChevronLeft, ChevronRight, Star, ExternalLink, Images } from 'lucide-react'
 import { productAgeRange, validateAgeRange } from '../../../lib/ageGroups.js'
 import AgeRangeField from '../AgeRangeField.jsx'
-import { MAX_PRODUCT_IMAGES as MAX_IMAGES, USED_DETAILS, DEFAULT_USED_DETAIL } from '../../../lib/productDetails.js'
+import { MAX_PRODUCT_IMAGES as MAX_IMAGES, USED_DETAILS, DEFAULT_USED_DETAIL, CATALOG_DESC_MAX } from '../../../lib/productDetails.js'
 import { metaCandidates } from '../../../lib/metaApi.js'
 import { galleryItemsByIds } from '../../../lib/metaSources.js'
 import { stripEmojis, hasEmojis } from '../../../lib/emojis.js'
@@ -23,6 +23,7 @@ const toForm = (c, categories) => {
     name: c.name || '',
     description: c.description || '',
     description_emojis: c.description_emojis !== false, // V7-M5d
+    catalog_description: c.catalog_description || '', // V7 · FASE 5
     category_id: c.category_id || byName(c.category_hint),
     price: c.price ?? '',
     stock: c.stock ?? 0,
@@ -200,6 +201,16 @@ export default function CandidateEditor({ candidate, item, categories, onClose, 
                     <p className="max-h-40 overflow-y-auto whitespace-pre-line text-ink/70">{stripEmojis(form.description)}</p>
                   </div>
                 )}
+              </div>
+              {/* V7 · FASE 5: resumen para la ficha del Catálogo PDF; se conserva al importar */}
+              <div>
+                <label htmlFor="ce-catalog-description" className={`${label} flex items-center justify-between gap-2`}>
+                  <span>Desc. Catálogo PDF</span>
+                  <span className="text-[11px] font-normal tabular-nums text-ink/45">{form.catalog_description.length}/{CATALOG_DESC_MAX}</span>
+                </label>
+                <textarea id="ce-catalog-description" value={form.catalog_description} onChange={set('catalog_description')} maxLength={CATALOG_DESC_MAX} rows={3} className="input-field resize-y leading-relaxed" {...a11y('catalog_description')} data-testid="ce-catalog-description" />
+                <p className="mt-1 text-xs text-ink/40">Resumen corto para la ficha del Catálogo PDF (hasta 4 líneas). No cambia la descripción y se copia al producto al importarlo.</p>
+                {err('catalog_description')}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2 sm:col-span-1">

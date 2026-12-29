@@ -74,5 +74,5 @@ test('V7-1: normalizeSettings con y sin la migración 019', async () => {
   assert.equal(row.catalog_pdf_footer_1.length, CATALOG_PDF_LIMITS.catalog_pdf_footer_1) // recortado a 60
   assert.equal(normalizeSettings({ low_stock_max: 0 }).low_stock_max, 2)
   assert.equal(normalizeSettings({ low_stock_max: 150 }).low_stock_max, 2)
-  assert.deepEqual({ ...CATALOG_PDF_LIMITS }, { catalog_pdf_name: 40, catalog_pdf_slogan: 50, catalog_pdf_footer_1: 60, catalog_pdf_footer_2: 60, catalog_pdf_footer_3: 60 })
+  assert.deepEqual({ ...CATALOG_PDF_LIMITS }, { catalog_pdf_name: 40, catalog_pdf_slogan: 50, catalog_pdf_footer_1: 60, catalog_pdf_footer_2: 60, catalog_pdf_footer_3: 60, catalog_pdf_store_text: 80 })
 })

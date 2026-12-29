@@ -17,13 +17,17 @@ import {
   normalizeDimension,
   usedDetailForSave,
   validateDimension,
+  CATALOG_DESC_MAX,
+  catalogDescForSave,
 } from '../../lib/productDetails.js'
+import { isMissingColumnError } from '../../lib/storeSettingsApi.js'
 
 export default function ProductFormModal({ product, categories, onClose, onSaved }) {
   const isEditing = Boolean(product)
   const [form, setForm] = useState({
     name: product?.name || '',
     description: product?.description || '',
+    catalog_description: product?.catalog_description || '', // V7 · FASE 5
     price: product?.price || '',
     category_id: product?.category_id || categories[0]?.id || '',
     stock: product?.stock ?? 0,
@@ -183,6 +187,10 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
       width_cm: normalizeDimension(dims.width_cm),
       length_cm: normalizeDimension(dims.length_cm),
     }
+    // V7 · FASE 5 (migración 032): «Desc. Catálogo PDF». Si la columna aún no existe y el campo está vacío,
+    // no se envía (el producto se guarda igual).
+    const catalogDesc = catalogDescForSave(form.catalog_description)
+    if (catalogDesc !== null || (product && 'catalog_description' in product)) payload.catalog_description = catalogDesc
 
     const query = isEditing
       ? supabase.from('products').update(payload).eq('id', product.id)
@@ -193,7 +201,9 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
 
     if (error) {
       toast.error(
-        error.code === '23514'
+        'catalog_description' in payload && isMissingColumnError(error)
+          ? 'Falta ejecutar la migración 032_v7_catalog_pdf.sql en Supabase para guardar «Desc. Catálogo PDF»'
+          : error.code === '23514'
           ? 'Los datos de oferta o promoción no son válidos. Revisa el precio, el porcentaje y las fechas.'
           : 'No se pudo guardar el producto'
       )
@@ -238,6 +248,16 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
                 <label htmlFor="pf-description" className={label}>Descripción</label>
                 <textarea id="pf-description" name="description" value={form.description} onChange={handleChange} rows={7} className="input-field min-h-20 resize-y leading-relaxed" aria-describedby="pf-description-help" />
                 <p id="pf-description-help" className="mt-1 text-xs text-ink/45">Pulsa Enter para cambiar de renglón: los saltos de línea se muestran igual en la tienda.</p>
+              </div>
+
+              {/* V7 · FASE 5: resumen para la ficha del Catálogo PDF (no cambia la descripción) */}
+              <div>
+                <label htmlFor="pf-catalog-description" className={`${label} flex items-center justify-between gap-2`}>
+                  <span>Desc. Catálogo PDF</span>
+                  <span className="text-[11px] font-normal tabular-nums text-ink/45">{form.catalog_description.length}/{CATALOG_DESC_MAX}</span>
+                </label>
+                <textarea id="pf-catalog-description" name="catalog_description" value={form.catalog_description} onChange={handleChange} maxLength={CATALOG_DESC_MAX} rows={3} className="input-field min-h-16 resize-y leading-relaxed" aria-describedby="pf-catalog-description-help" data-testid="pf-catalog-description" />
+                <p id="pf-catalog-description-help" className="mt-1 text-xs text-ink/45">Resumen corto que aparece en la ficha del Catálogo PDF, debajo del precio (hasta 4 líneas). No cambia la descripción. Vacío = no se muestra.</p>
               </div>
 
               <div>

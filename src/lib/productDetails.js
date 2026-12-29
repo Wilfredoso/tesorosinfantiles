@@ -102,3 +102,11 @@ export function formatDimensions(product) {
   if (length != null) return `Largo ${formatCm(length)}`
   return null
 }
+
+// V7 · FASE 5 — «Desc. Catálogo PDF» (products.catalog_description / meta_candidates.catalog_description,
+// migración 032): resumen corto para la ficha del Catálogo PDF. No reemplaza a la descripción.
+export const CATALOG_DESC_MAX = 250
+export function catalogDescForSave(value) {
+  const text = String(value ?? '').replace(/\r\n?/g, '\n').trim().slice(0, CATALOG_DESC_MAX)
+  return text || null
+}

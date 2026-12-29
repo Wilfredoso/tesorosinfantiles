@@ -56,6 +56,8 @@ export const DEFAULT_SETTINGS = {
   catalog_pdf_footer_1: 'Compra segura',
   catalog_pdf_footer_2: 'Envíos a toda Bolivia',
   catalog_pdf_footer_3: 'Atención personalizada',
+  // V7 · FASE 5 (migración 032): «Tienda online» del encabezado del PDF. Vacío = no se muestra.
+  catalog_pdf_store_text: '',
   updated_at: null,
 }
 
@@ -66,6 +68,7 @@ export const CATALOG_PDF_LIMITS = Object.freeze({
   catalog_pdf_footer_1: 60,
   catalog_pdf_footer_2: 60,
   catalog_pdf_footer_3: 60,
+  catalog_pdf_store_text: 80, // V7 · FASE 5 (032)
 })
 
 export function toNumberOrNull(value) {

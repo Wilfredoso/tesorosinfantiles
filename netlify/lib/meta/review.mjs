@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { HttpError } from './auth.mjs'
 
 export const MAX_IMAGES = 7 // = MAX_PRODUCT_IMAGES del formulario de productos
+export const CATALOG_DESC_MAX = 250 // = CATALOG_DESC_MAX de src/lib/productDetails.js (CHECK de la migración 032)
 export const CONDITIONS = ['Nuevo', 'Usado'] // ofertas y promociones se configuran después en Productos
 export const USED_DETAILS = ['usado', 'buen-estado', 'como-nuevo', 'estado-regular', 'con-detalles'] // = USED_DETAILS de src/lib/productDetails.js
 export const STRUCTURES = ['multi', 'single', 'none']
@@ -59,6 +60,9 @@ export function validateCandidateFields(input, { mediaIds = [], categoryIds = []
   else if (name.length > 200) errors.name = 'Máximo 200 caracteres'
   const description = String(f.description ?? '').trim()
   if (description.length > 5000) errors.description = 'Máximo 5000 caracteres'
+  // V7 · FASE 5: «Desc. Catálogo PDF» (resumen de la ficha del PDF; no reemplaza a la descripción)
+  const catalog_description = String(f.catalog_description ?? '').replace(/\r\n?/g, '\n').trim()
+  if (catalog_description.length > CATALOG_DESC_MAX) errors.catalog_description = `Máximo ${CATALOG_DESC_MAX} caracteres`
   const price = num(f.price)
   if (price !== null && (!Number.isFinite(price) || price < 0 || price > 999999.99)) errors.price = 'Precio no válido'
   const category_id = f.category_id || null
@@ -93,7 +97,7 @@ export function validateCandidateFields(input, { mediaIds = [], categoryIds = []
   const condition_detail = condition === 'Usado' ? (USED_DETAILS.includes(f.condition_detail) ? f.condition_detail : 'usado') : null
   const photo_ids = [...new Set(Array.isArray(f.photo_ids) ? f.photo_ids.filter((id) => mediaIds.includes(id)) : [])]
   if (photo_ids.length > MAX_IMAGES) errors.photo_ids = `Máximo ${MAX_IMAGES} imágenes por producto`
-  const values = { name, description: description || null, description_emojis: f.description_emojis !== false, price, category_id, stock, width_cm, length_cm, variant: variant || null, min_age_months, max_age_months, condition, condition_detail, photo_ids: photo_ids.slice(0, MAX_IMAGES) }
+  const values = { name, description: description || null, catalog_description: catalog_description || null, description_emojis: f.description_emojis !== false, price, category_id, stock, width_cm, length_cm, variant: variant || null, min_age_months, max_age_months, condition, condition_detail, photo_ids: photo_ids.slice(0, MAX_IMAGES) }
   return { values, errors }
 }
 
@@ -121,6 +125,8 @@ export async function saveCandidate({ cfg, repo, user, id, fields, now = Date.no
   const mediaIds = [...(item?.media || []).map((m) => m.id).filter(Boolean), ...galleryRefs.filter((x) => okGallery.has(x.slice(2)))]
   const { values, errors } = validateCandidateFields(fields, { mediaIds, categoryIds: await repo.categoryIds() })
   if (Object.keys(errors).length) throw new HttpError(422, 'invalid', 'Revisa los datos marcados', { errors })
+  // V7 · FASE 5: sin la migración 032 (la fila no trae la columna) un resumen vacío no se envía
+  if (!('catalog_description' in cand) && values.catalog_description === null) delete values.catalog_description
   const st = cand.status === 'discarded' ? { status: 'discarded', issues: reviewedStatus(values).issues } : reviewedStatus(values)
   return repo.updateCandidate(id, { ...values, ...st, suggested_photo_ids: [], reviewed_at: iso(now), reviewed_by: user.email, updated_at: iso(now) })
 }
