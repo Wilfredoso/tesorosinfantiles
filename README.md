@@ -66,6 +66,8 @@ Tienda online de juguetes, libros, material escolar y aprendizaje infantil, cons
    quitadas en «Editar producto» que ningún otro producto usa.
    La `030_v7_age_range.sql` (V7 · FASE 1) agrega la edad mínima y máxima en meses (`min_age_months`,
    `max_age_months`) y convierte los grupos etarios anteriores. **Ejecútala antes de desplegar.**
+   La `031_v7_admin_product_counts.sql` (V7 · FASE 4) agrega la función de solo lectura que cuenta los productos
+   por categoría en Administración → Productos.
 
 ### 2.3. Configurar Storage (imágenes)
 1. Ve a **Storage → New bucket**.
