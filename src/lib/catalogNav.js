@@ -30,6 +30,8 @@ export function normalizeSnapshot(raw) {
     minPrice: typeof raw.minPrice === 'string' ? raw.minPrice : '',
     maxPrice: typeof raw.maxPrice === 'string' ? raw.maxPrice : '',
     page: toPage(raw.page),
+    // V7 · FASE 2: cantidad por página (las fotos anteriores no la tienen: se usa la preferencia guardada)
+    pageSize: [8, 12, 16, 24].includes(Number(raw.pageSize)) ? Number(raw.pageSize) : null,
   }
 }
 

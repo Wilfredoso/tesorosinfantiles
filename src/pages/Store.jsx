@@ -12,6 +12,8 @@ import { describeAgeFilter, normalizeAgeFilter } from '../lib/ageGroups.js'
 import AgeFilter from '../components/Product/AgeFilter.jsx'
 import ProductGrid from '../components/Product/ProductGrid.jsx'
 import Spinner from '../components/UI/Spinner.jsx'
+import Pagination, { PageSizeSelect } from '../components/UI/Pagination.jsx'
+import { STORE_PAGE_SIZES, STORE_DEFAULT_PAGE_SIZE, clampPage, pageKeepingFirst, readPageSizePref, savePageSizePref, totalPagesFor, validPageSize } from '../lib/pagination.js'
 import EmptyState from '../components/UI/EmptyState.jsx'
 import { getPricing } from '../lib/pricing.js'
 import { useNow } from '../hooks/useNow.js'
@@ -19,7 +21,8 @@ import PageHero from '../components/Hero/PageHero.jsx'
 import { storePageKey } from '../lib/heroPages.js'
 import { categorySlug, resolveCategorySlug, LEGACY_SLUG_ALIASES } from '../lib/categories.js'
 
-const PAGE_SIZE = 8
+// V7 · FASE 2: cantidad por página elegible (8 predeterminado, 12, 16, 24); se recuerda entre visitas
+const PAGE_SIZE_PREF_KEY = 'tesoros-store-page-size'
 
 function FilterSection({ title, children, defaultOpen = true }) {
   const [open, setOpen] = useState(defaultOpen)
@@ -81,6 +84,10 @@ export default function Store() {
   const [minPrice, setMinPrice] = useState(restored ? restored.minPrice : '')
   const [maxPrice, setMaxPrice] = useState(restored ? restored.maxPrice : '')
   const [page, setPage] = useState(restored ? restored.page : 1)
+  const [pageSize, setPageSize] = useState(() =>
+    restored?.pageSize ? validPageSize(restored.pageSize, STORE_PAGE_SIZES, STORE_DEFAULT_PAGE_SIZE) : readPageSizePref(PAGE_SIZE_PREF_KEY, STORE_PAGE_SIZES, STORE_DEFAULT_PAGE_SIZE)
+  )
+  const gridTopRef = useRef(null)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
 
   // Al montar, el estado inicial ya salió de la URL (o de la foto restaurada): este efecto solo reacciona
@@ -114,8 +121,8 @@ export default function Store() {
 
   // Foto del estado actual, para poder volver exactamente aquí desde el detalle de un producto
   useEffect(() => {
-    saveCatalogSnapshot({ urlSearch: location.search, search, age, sort, minPrice, maxPrice, page })
-  }, [location.search, search, age, sort, minPrice, maxPrice, page])
+    saveCatalogSnapshot({ urlSearch: location.search, search, age, sort, minPrice, maxPrice, page, pageSize })
+  }, [location.search, search, age, sort, minPrice, maxPrice, page, pageSize])
 
   // V5-7: misma función que usa el catálogo PDF («Catálogo con filtros actuales»)
   const currentFilters = { search, category, age, promoOnly, minPrice, maxPrice, sort }
@@ -126,10 +133,28 @@ export default function Store() {
     [products, search, category, age, sort, minPrice, maxPrice, promoOnly, now]
   )
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  // V7 · FASE 2: primero los filtros (filterCatalog) y después la paginación
+  const totalPages = totalPagesFor(filtered.length, pageSize)
   // Si la página guardada ya no existe (p. ej. se desactivaron productos), se muestra la última
-  const currentPage = loading ? page : Math.min(page, totalPages)
-  const paginated = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const currentPage = loading ? page : clampPage(page, totalPages)
+  const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+
+  // Cambiar de página con los controles: sube suavemente al inicio de la cuadrícula
+  // (no interfiere con la restauración al volver del detalle, que usa su propio desplazamiento al producto)
+  const goToPage = (p) => {
+    setPage(p)
+    requestAnimationFrame(() => {
+      const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      gridTopRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    })
+  }
+  // Cambiar la cantidad por página mantiene a la vista el primer producto que se estaba viendo
+  const changePageSize = (size) => {
+    const next = validPageSize(size, STORE_PAGE_SIZES, STORE_DEFAULT_PAGE_SIZE)
+    setPage(pageKeepingFirst(currentPage, pageSize, next))
+    setPageSize(next)
+    savePageSizePref(PAGE_SIZE_PREF_KEY, next)
+  }
 
   // Al volver, se lleva la vista al producto que se había abierto (y recibe el foco del teclado)
   const focusDone = useRef(!restored)
@@ -325,7 +350,7 @@ export default function Store() {
             {FiltersPanel}
           </aside>
 
-          <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+          <div ref={gridTopRef} className="min-w-0 scroll-mt-24 lg:col-start-2 lg:row-start-1 lg:row-span-2">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5 border-b border-ink/10 pb-4">
               <div className="flex items-center gap-3">
                 <button
@@ -347,6 +372,8 @@ export default function Store() {
                   <option value="precio-asc">Precio: menor a mayor</option>
                   <option value="precio-desc">Precio: mayor a menor</option>
                 </select>
+                {/* V7 · FASE 2: productos por página, junto al orden (escritorio, tablet y celular) */}
+                <PageSizeSelect value={pageSize} sizes={STORE_PAGE_SIZES} onChange={changePageSize} testId="store-page-size" />
               </div>
             </div>
             {user && pdfOpen && (
@@ -384,25 +411,16 @@ export default function Store() {
             ) : (
               <>
                 {/* V6-4: numeración según el orden de presentación (continúa en cada página) */}
-                <ProductGrid products={paginated} startIndex={(currentPage - 1) * PAGE_SIZE + 1} />
+                <ProductGrid products={paginated} startIndex={(currentPage - 1) * pageSize + 1} />
 
-                {totalPages > 1 && (
-                  <nav aria-label="Paginación" className="flex flex-wrap items-center justify-center gap-2 mt-10">
-                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-                      <button
-                        key={p}
-                        onClick={() => setPage(p)}
-                        aria-label={`Página ${p}`}
-                        aria-current={p === currentPage ? 'page' : undefined}
-                        className={`h-10 w-10 rounded-full font-bold text-sm transition ${
-                          p === currentPage ? 'bg-navy-500 text-white shadow-sm' : 'bg-white text-ink/70 shadow-sm hover:text-navy-500'
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    ))}
-                  </nav>
-                )}
+                {/* V7 · FASE 2: paginación responsiva (escritorio, tablet y celular) */}
+                <Pagination
+                  total={filtered.length}
+                  page={currentPage}
+                  pageSize={pageSize}
+                  onPageChange={goToPage}
+                  testId="store-pagination"
+                />
               </>
             )}
           </div>
