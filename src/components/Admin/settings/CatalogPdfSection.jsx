@@ -124,7 +124,7 @@ export default function CatalogPdfSection() {
                 <p className="text-xs italic text-ink/50">Sin título</p>
               )}
               {storeText && (
-                <p className="mt-1 whitespace-pre-line break-words text-sm font-bold leading-snug text-[#1F3A5F] underline decoration-[#1F3A5F]/30" data-testid="pdf-preview-store-text">{storeText}</p>
+                <p className="mt-1 whitespace-pre-line break-words text-center text-sm font-bold leading-snug text-[#1F3A5F] underline decoration-[#1F3A5F]/30" data-testid="pdf-preview-store-text">{storeText}</p>
               )}
               {slogan && (
                 <p className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#183E8C] px-3 py-1 text-xs font-bold text-white" data-testid="pdf-preview-slogan">

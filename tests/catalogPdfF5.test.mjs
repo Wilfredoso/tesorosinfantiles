@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { inflateSync } from 'node:zlib'
 import {
   sortCatalogProducts, whatsappDigits, whatsappChatUrl, whatsappPdfInfo, limitLines, wrapText, fitWhatsappFooter,
-  cardTailHeight, brandingFromSettings, catalogEntry, buildCatalogPdf, DEFAULT_BRANDING,
+  cardTailHeight, brandingFromSettings, nextPageOf, catalogEntry, buildCatalogPdf, DEFAULT_BRANDING,
 } from '../src/lib/catalogPdf.js'
 import { catalogDescForSave, CATALOG_DESC_MAX } from '../src/lib/productDetails.js'
 import { validateCandidateFields, CATALOG_DESC_MAX as SERVER_MAX } from '../netlify/lib/meta/review.mjs'
@@ -120,6 +120,9 @@ test('buildCatalogPdf: A–Z, enlaces en cada página y bloques de WhatsApp / Ti
   assert.ok(at('\xe1rbol 1') < at('Bloques 2 5') && at('Bloques 2 5') < at('Bloques 10 4'), 'á junto a la a y «Bloques 2» antes que «Bloques 10»')
   assert.ok(at('nube 3') < at('\xd1and\xfa 2') && at('\xd1and\xfa 2') < at('Zapato 0'))
 
+  // F5b: «Página X de Y» → página siguiente completa (/Fit); la última vuelve a la 1
+  assert.equal(count(raw, '/Fit]'), 3)
+  assert.deepEqual([nextPageOf(1, 3), nextPageOf(2, 3), nextPageOf(3, 3)], [2, 3, 1])
   // Sin número ni «Tienda online»: no hay bloques ni enlaces de esos tipos
   const plain = await buildCatalogPdf(prods.slice(0, 3), { title: 'x', now: NOW, branding: brandingFromSettings({ catalog_pdf_store_text: '', whatsapp_number: '' }) })
   const rawPlain = pdfRaw(plain)
@@ -127,4 +130,5 @@ test('buildCatalogPdf: A–Z, enlaces en cada página y bloques de WhatsApp / Ti
   assert.equal(count(rawPlain, `${SITE}/tienda`), 0)
   assert.ok(!pdfText(plain).includes('Pedidos al'))
   assert.equal(count(rawPlain, `${SITE}/producto/`), 3)
+  assert.equal(count(rawPlain, '/Fit]'), 0, 'con una sola página el botón no lleva enlace')
 })

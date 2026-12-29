@@ -22,7 +22,8 @@
 // «Desc. Catálogo PDF» (products.catalog_description, migración 032) bajo el precio y antes de Edad (máx. 4
 // líneas, se acorta para que Edad/Variante/Dimensión se vean siempre); nombre con enlace a la ficha pública;
 // «Pedidos al Num.» (encabezado) y «Pedidos al Número» (pie) con enlace a wa.me (número de Configuración →
-// Tienda); título centrado y «Tienda online» (catalog_pdf_store_text) con enlace a /tienda. Los enlaces se
+// Tienda); título y «Tienda online» (catalog_pdf_store_text) centrados, este con enlace a /tienda;
+// F5b: el botón «Página X de Y» del pie lleva a la página siguiente completa. Los enlaces se
 // escriben como anotaciones del PDF: funcionan en el archivo descargado.
 import { supabase } from './supabase.js'
 import { PRODUCT_SELECT } from '../hooks/useProducts.js'
@@ -172,6 +173,8 @@ export function pdfSafe(text) {
 export const PER_PAGE = 10 // 2 columnas × 5 filas
 export const pageCount = (n) => Math.max(1, Math.ceil((Number(n) || 0) / PER_PAGE))
 export const pageLabel = (n, total) => `Página ${n} de ${total}`
+// F5b: destino del botón «Página X de Y»: la siguiente; desde la última, la primera
+export const nextPageOf = (n, total) => (n >= total ? 1 : n + 1)
 
 // Ajuste de línea por palabras con una función measure(texto) → ancho. Las palabras más largas que el
 // ancho se cortan por caracteres (nunca sobresalen).
@@ -605,9 +608,11 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     // V7 · FASE 5: «Tienda online» alineado a la izquierda, con enlace a la Tienda en todo el texto
     if (storeFit) {
       const first = storeTop + storeLh * 0.8
-      storeFit.lines.forEach((l, i) => text(l, TITLE.x, first + i * storeLh, { size: storeFit.size, style: 'bold', color: C.navy }))
+      // F5b: centrado entre el logo y el cuadro informativo (mismo eje que el nombre)
+      const cx = TITLE.x + TITLE.w / 2
+      storeFit.lines.forEach((l, i) => text(l, cx, first + i * storeLh, { size: storeFit.size, style: 'bold', color: C.navy, align: 'center' }))
       const widest = Math.max(...storeFit.lines.map((l) => measure('bold')(l, storeFit.size)))
-      link(TITLE.x, storeTop, widest, storeLh * storeFit.lines.length, storeUrl)
+      link(cx - widest / 2, storeTop, widest, storeLh * storeFit.lines.length, storeUrl)
     }
     // Cinta azul con el lema
     if (sloganFit) {
@@ -698,6 +703,8 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     doc.circle(ax, ay, 3.1, 'F')
     stroke(C.pink, 0.6)
     doc.lines([[1.2, 1.2], [-1.2, 1.2]], ax - 0.5, ay - 1.2, [1, 1], 'S')
+    // F5b: «Página X de Y» lleva a la página siguiente completa en pantalla (la última vuelve a la 1)
+    if (pages > 1) doc.link(PILL.x, PILL.y, PILL.w, PILL.h, { pageNumber: nextPageOf(n, pages), magFactor: 'Fit' })
   }
 
   // ---- Fichas --------------------------------------------------------------
