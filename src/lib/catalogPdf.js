@@ -23,7 +23,10 @@
 // líneas, se acorta para que Edad/Variante/Dimensión se vean siempre); nombre con enlace a la ficha pública;
 // «Pedidos al Num.» (encabezado) y «Pedidos al Número» (pie) con enlace a wa.me (número de Configuración →
 // Tienda); título y «Tienda online» (catalog_pdf_store_text) centrados, este con enlace a /tienda;
-// F5b: el botón «Página X de Y» del pie lleva a la página siguiente completa. Los enlaces se
+// F5b: el botón «Página X de Y» del pie lleva a la página siguiente completa.
+// F5c (diseño final): ↗ azul tras los textos con enlace (nombre y «Tienda online»); WhatsApp como botón de borde
+// verde con texto negro (cuadro informativo y pie; el verde se reserva a WhatsApp); paginación con flechas ‹ ›
+// en círculos (apagadas sin destino): ‹ = página anterior, texto y › = página siguiente. Los enlaces se
 // escriben como anotaciones del PDF: funcionan en el archivo descargado.
 import { supabase } from './supabase.js'
 import { PRODUCT_SELECT } from '../hooks/useProducts.js'
@@ -173,8 +176,19 @@ export function pdfSafe(text) {
 export const PER_PAGE = 10 // 2 columnas × 5 filas
 export const pageCount = (n) => Math.max(1, Math.ceil((Number(n) || 0) / PER_PAGE))
 export const pageLabel = (n, total) => `Página ${n} de ${total}`
-// F5b: destino del botón «Página X de Y»: la siguiente; desde la última, la primera
-export const nextPageOf = (n, total) => (n >= total ? 1 : n + 1)
+// F5c: destinos del botón «Página X de Y». null = sin enlace (flecha apagada): en la primera página no hay
+// anterior y en la última no hay siguiente; con una sola página, ninguno.
+export const prevPageOf = (n, total) => (total > 1 && n > 1 ? n - 1 : null)
+export const nextPageOf = (n, total) => (total > 1 && n < total ? n + 1 : null)
+
+// F5c: ajusta un texto dejando lugar para un ícono al final de su última línea (↗ de enlace). Si con el ancho
+// completo el ícono no entra en la última línea, vuelve a ajustar con el ancho reducido en `extra`.
+export function fitTextWithTrailing(text, width, measure, opts = {}, extra = 0) {
+  const fit = fitTextLines(text, width, measure, opts)
+  const last = fit.lines[fit.lines.length - 1] ?? ''
+  if (!extra || measure(last, fit.size) + extra <= width) return fit
+  return fitTextLines(text, width - extra, measure, opts)
+}
 
 // Ajuste de línea por palabras con una función measure(texto) → ancho. Las palabras más largas que el
 // ancho se cortan por caracteres (nunca sobresalen).
@@ -388,7 +402,9 @@ const C = {
   pinkLight: [252, 208, 224],
   pink: [226, 74, 134],
   yellow: [255, 214, 102],
-  green: [37, 211, 102], // V7 · FASE 5: WhatsApp
+  green: [37, 211, 102], // V7 · FASE 5: WhatsApp (exclusivo de las acciones de WhatsApp)
+  black: [17, 17, 17], // F5c: texto de los botones de WhatsApp
+  pinkSoft: [238, 128, 172], // F5c: flecha de paginación sin destino
 }
 const PT = 0.3528 // mm por punto tipográfico
 const FONT = 'helvetica'
@@ -518,6 +534,16 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       fill(color)
       ;[-1.4, 0, 1.4].forEach((dx) => doc.circle(x + dx, y - 0.4, 0.35, 'F'))
     },
+    // F5c: «↗» de enlace externo: cuadro con la esquina superior derecha abierta y flecha diagonal.
+    // (x, y) = esquina inferior izquierda; s = lado.
+    extLink(x, y, s, color = C.blue) {
+      stroke(color, Math.max(0.22, s * 0.11))
+      const g = s * 0.42
+      doc.lines([[0, -s], [g, 0]], x, y, [1, 1], 'S')
+      doc.lines([[s, 0], [0, -g]], x, y, [1, 1], 'S')
+      doc.line(x + s * 0.38, y - s * 0.38, x + s, y - s)
+      doc.lines([[s * 0.42, 0], [0, s * 0.42]], x + s * 0.58, y - s, [1, 1], 'S')
+    },
     // V7 · FASE 5: WhatsApp (círculo verde con globo y auricular blancos)
     whatsapp(x, y, r = 2.3) {
       fill(C.green)
@@ -525,11 +551,14 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
       stroke(C.white, r * 0.16)
       doc.circle(x, y - r * 0.04, r * 0.6, 'S')
       doc.lines([[-r * 0.32, r * 0.42], [r * 0.5, -r * 0.14]], x - r * 0.38, y + r * 0.42, [1, 1], 'S')
+      // F5c: auricular curvo (como el logotipo de WhatsApp) en lugar de una línea recta
       fill(C.white)
-      doc.circle(x - r * 0.2, y - r * 0.18, r * 0.13, 'F')
-      doc.circle(x + r * 0.2, y + r * 0.18, r * 0.13, 'F')
-      doc.setLineWidth(r * 0.14)
-      doc.line(x - r * 0.2, y - r * 0.18, x + r * 0.2, y + r * 0.18)
+      doc.circle(x - r * 0.24, y - r * 0.24, r * 0.12, 'F')
+      doc.circle(x + r * 0.24, y + r * 0.24, r * 0.12, 'F')
+      doc.setLineWidth(r * 0.15)
+      doc.setLineCap('round')
+      doc.lines([[-r * 0.12, r * 0.22, r * 0.2, r * 0.5, r * 0.48, r * 0.48]], x - r * 0.24, y - r * 0.24, [1, 1], 'S')
+      doc.setLineCap('butt')
     },
     gift(x, y, s, color = C.border) {
       stroke(color, 0.5)
@@ -554,14 +583,17 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
   const countText = `${entries.length} producto${entries.length === 1 ? '' : 's'}`
   const modalityLh = modalityFit.size * PT * 1.15
   // V7 · FASE 5: línea «Pedidos al Num. …» después de la hora (solo con número configurado)
-  const waHeaderFit = wa ? fitTextLines(pdfSafe(wa.header), INFO.w - 13, measure('bold'), { sizes: [7.5, 7, 6.5, 6] }) : null
-  INFO.h = 6.5 + modalityLh * (modalityFit.lines.length - 1) + 4 + 3 + 6 + 6 + 4.5 + (waHeaderFit ? 6 : 0)
+  // F5c: botón de borde verde; el texto (negro) va dentro del botón
+  const waHeaderFit = wa ? fitTextLines(pdfSafe(wa.header), INFO.w - 15, measure('bold'), { sizes: [7.5, 7, 6.5, 6] }) : null
+  INFO.h = 6.5 + modalityLh * (modalityFit.lines.length - 1) + 4 + 3 + 6 + 6 + 4.5 + (waHeaderFit ? 7.6 : 0)
 
   // V7 · FASE 5: «Tienda online» (hasta 2 líneas, 1 pt más que el lema; sin lema, 12 pt), azul oscuro y negrita
   const storeText = pdfSafe(brand.storeText)
   const storeBase = (sloganFit ? sloganFit.size : 11) + 1
+  // F5c: reserva lugar para el ↗ al final de la última línea
+  const storeIcon = (size) => 1.3 + size * PT * 0.72
   const storeFit = storeText
-    ? fitTextLines(storeText, TITLE.w, measure('bold'), { maxLines: 2, sizes: [storeBase, storeBase - 1, storeBase - 2, storeBase - 3].filter((z) => z >= 7) })
+    ? fitTextWithTrailing(storeText, TITLE.w, measure('bold'), { maxLines: 2, sizes: [storeBase, storeBase - 1, storeBase - 2, storeBase - 3].filter((z) => z >= 7) }, storeIcon(storeBase))
     : null
   // Bloque vertical nombre → tienda online → cinta. Sin «Tienda online» se conservan las posiciones de V7-4.
   const nameLh = nameFit ? nameFit.size * PT * 1.02 : 0
@@ -609,9 +641,25 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     if (storeFit) {
       const first = storeTop + storeLh * 0.8
       // F5b: centrado entre el logo y el cuadro informativo (mismo eje que el nombre)
+      // F5c: la última línea se centra junto con su ↗
       const cx = TITLE.x + TITLE.w / 2
-      storeFit.lines.forEach((l, i) => text(l, cx, first + i * storeLh, { size: storeFit.size, style: 'bold', color: C.navy, align: 'center' }))
-      const widest = Math.max(...storeFit.lines.map((l) => measure('bold')(l, storeFit.size)))
+      const iconW = storeIcon(storeFit.size)
+      const iconS = storeFit.size * PT * 0.72
+      const lastIdx = storeFit.lines.length - 1
+      let widest = 0
+      storeFit.lines.forEach((l, i) => {
+        const w = measure('bold')(l, storeFit.size)
+        const base = first + i * storeLh
+        if (i < lastIdx) {
+          text(l, cx, base, { size: storeFit.size, style: 'bold', color: C.navy, align: 'center' })
+          widest = Math.max(widest, w)
+        } else {
+          const lx = cx - (w + iconW) / 2
+          text(l, lx, base, { size: storeFit.size, style: 'bold', color: C.navy })
+          icon.extLink(lx + w + 1.3, base - 0.15, iconS)
+          widest = Math.max(widest, w + iconW)
+        }
+      })
       link(cx - widest / 2, storeTop, widest, storeLh * storeFit.lines.length, storeUrl)
     }
     // Cinta azul con el lema
@@ -645,11 +693,19 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     icon.clock(ix, y - 1)
     text(time, tx, y, { size: 7.5, color: C.ink })
     // V7 · FASE 5: WhatsApp de la tienda (toda la línea abre el chat)
+    // F5c: botón de borde verde (fondo blanco), ícono verde y texto negro; todo el botón abre el chat
     if (waHeaderFit) {
-      y += 6
-      icon.whatsapp(ix, y - 1, 2.2)
-      text(waHeaderFit.lines[0], tx, y, { size: waHeaderFit.size, style: 'bold', color: C.navy })
-      link(INFO.x + 2.5, y - 4, INFO.w - 5, 5.6, wa.url)
+      y += 7
+      const bx = INFO.x + 1.8
+      const bw = INFO.w - 3.6
+      const bh = 6.8
+      const by = y - 4.6
+      fill(C.white)
+      stroke(C.green, 0.55)
+      doc.roundedRect(bx, by, bw, bh, bh / 2, bh / 2, 'FD')
+      icon.whatsapp(bx + 4.4, by + bh / 2, 2.1)
+      text(waHeaderFit.lines[0], tx, y, { size: waHeaderFit.size, style: 'bold', color: C.black })
+      link(bx, by, bw, bh, wa.url)
     }
 
     // «Con filtros actuales»: descripción de los filtros (una línea)
@@ -660,14 +716,23 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
   }
 
   // ---- Pie: franja rosa/amarilla, 3 bloques configurables y «Página X de Y» --------
-  const ITEMS = { x: PAGE.margin, w: 153 }
-  const PILL = { x: 165, y: 278.5, w: 35, h: 11 }
+  // F5c: el botón de paginación pasa de 35 a 41 mm (dos flechas); los bloques ceden ese ancho
+  const ITEMS = { x: PAGE.margin, w: 147 }
+  const PILL = { x: 159, y: 278.5, w: 41, h: 11 }
   // V7 · FASE 5: 4.º bloque «Pedidos al Número» + número (después de «Atención personalizada»)
   const footerItems = footerLayout([...brand.footer, wa ? `${wa.footerLabel} ${wa.display}` : ''], { x: ITEMS.x, width: ITEMS.w }).map((it) => ({
     ...it,
-    fit: it.slot === 3 ? fitWhatsappFooter(wa, it.w - 13.5, measure('bold')) : fitFooterText(it.text, it.w - 13.5, measure('bold')),
+    fit: it.slot === 3 ? fitWhatsappFooter(wa, it.w - 15, measure('bold')) : fitFooterText(it.text, it.w - 13.5, measure('bold')),
   }))
-  const FOOTER_ICONS = [icon.shield, icon.truck, icon.chat, (x, y) => icon.whatsapp(x, y, 3.3)]
+  const FOOTER_ICONS = [icon.shield, icon.truck, icon.chat, (x, y) => icon.whatsapp(x, y, 3.5)]
+  // F5c: flecha de paginación (‹ o ›) en un círculo; sin destino se ve apagada
+  const pageArrow = (cx, cy, dir, enabled) => {
+    fill(enabled ? C.white : C.pinkSoft)
+    doc.circle(cx, cy, 3.1, 'F')
+    stroke(enabled ? C.pink : C.white, 0.6)
+    const d = dir === 'next' ? 1 : -1
+    doc.lines([[1.2 * d, 1.2], [-1.2 * d, 1.2]], cx - 0.5 * d, cy - 1.2, [1, 1], 'S')
+  }
   const wave = (y0, amp, color, period = 35) => {
     const segs = []
     const n = Math.ceil(PAGE.w / period)
@@ -685,26 +750,36 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
         stroke([170, 120, 150], 0.3)
         doc.line(it.x, cy - 5.2, it.x, cy + 5.2)
       }
-      const icx = it.x + 6.5
-      fill(C.white)
-      doc.circle(icx, cy, 4.6, 'F')
+      const isWa = it.slot === 3
+      const icx = it.x + (isWa ? 7.4 : 6.5)
+      if (isWa) {
+        // F5c: botón de borde verde (fondo blanco), ícono verde y texto negro; todo el botón abre el chat
+        fill(C.white)
+        stroke(C.green, 0.6)
+        doc.roundedRect(it.x + 1.8, cy - 6.2, it.w - 2.6, 12.4, 3.2, 3.2, 'FD')
+      } else {
+        fill(C.white)
+        doc.circle(icx, cy, 4.6, 'F')
+      }
       FOOTER_ICONS[it.slot](icx, cy)
       const lh = it.fit.size * PT * 1.15
       const first = cy - (lh * it.fit.lines.length) / 2 + lh * 0.78
-      it.fit.lines.forEach((l, k) => text(l, it.x + 12.5, first + k * lh, { size: it.fit.size, style: 'bold', color: C.navy }))
-      if (it.slot === 3) link(it.x + 1.5, cy - 5.5, it.w - 2, 11, wa.url) // icono y texto abren el chat
+      it.fit.lines.forEach((l, k) => text(l, it.x + 13, first + k * lh, { size: it.fit.size, style: 'bold', color: isWa ? C.black : C.navy }))
+      if (isWa) link(it.x + 1.8, cy - 6.2, it.w - 2.6, 12.4, wa.url)
     })
+    // F5c: ‹ Página X de Y › — ‹ (tercio izquierdo) = anterior; texto y › = siguiente; página completa (/Fit)
     fill(C.pink)
     doc.roundedRect(PILL.x, PILL.y, PILL.w, PILL.h, PILL.h / 2, PILL.h / 2, 'F')
-    text(pageLabel(n, pages), PILL.x + 3.6, PILL.y + PILL.h / 2 + 1.1, { size: 8, style: 'bold', color: C.white })
-    const ax = PILL.x + PILL.w - 4.8
     const ay = PILL.y + PILL.h / 2
-    fill(C.white)
-    doc.circle(ax, ay, 3.1, 'F')
-    stroke(C.pink, 0.6)
-    doc.lines([[1.2, 1.2], [-1.2, 1.2]], ax - 0.5, ay - 1.2, [1, 1], 'S')
-    // F5b: «Página X de Y» lleva a la página siguiente completa en pantalla (la última vuelve a la 1)
-    if (pages > 1) doc.link(PILL.x, PILL.y, PILL.w, PILL.h, { pageNumber: nextPageOf(n, pages), magFactor: 'Fit' })
+    const prev = prevPageOf(n, pages)
+    const next = nextPageOf(n, pages)
+    pageArrow(PILL.x + 4.8, ay, 'prev', prev !== null)
+    pageArrow(PILL.x + PILL.w - 4.8, ay, 'next', next !== null)
+    const label = fitTextLines(pageLabel(n, pages), PILL.w - 17.5, measure('bold'), { sizes: [8, 7.5, 7, 6.5] })
+    text(label.lines[0], PILL.x + PILL.w / 2, ay + 1.1, { size: label.size, style: 'bold', color: C.white, align: 'center' })
+    const split = PILL.w / 3
+    if (prev !== null) doc.link(PILL.x, PILL.y, split, PILL.h, { pageNumber: prev, magFactor: 'Fit' })
+    if (next !== null) doc.link(PILL.x + split, PILL.y, PILL.w - split, PILL.h, { pageNumber: next, magFactor: 'Fit' })
   }
 
   // ---- Fichas --------------------------------------------------------------
@@ -762,12 +837,21 @@ export async function buildCatalogPdf(products, { title, subtitle = '', storeNam
     const tx = ix + IMG_W + 3.5
     const tw = x + cardW - 3 - tx
     const maxY = y + cardH - 2
-    const name = fitTextLines(pdfSafe(e.name), tw, measure('bold'), { maxLines: 2, sizes: [9.5, 9, 8.5] })
+    // F5c: con enlace, la última línea del nombre deja lugar para el ↗
+    const nameIcon = (size) => (e.url ? 1.3 + size * PT * 0.72 : 0)
+    const name = fitTextWithTrailing(pdfSafe(e.name), tw, measure('bold'), { maxLines: 2, sizes: [9.5, 9, 8.5] }, nameIcon(9.5))
     let ty = y + 3
     const nameTop = ty
     ty = lines(null, tx, ty, tw, { size: name.size, style: 'bold', color: C.navy, max: 2, maxY, preSplit: name.lines })
-    // V7 · FASE 5: todo el nombre enlaza a la ficha pública del producto
-    if (e.url && ty > nameTop) link(tx, nameTop, Math.max(...name.lines.map((l) => measure('bold')(l, name.size))), ty - nameTop, e.url)
+    // V7 · FASE 5: todo el nombre (y su ↗) enlaza a la ficha pública del producto
+    if (e.url && ty > nameTop) {
+      const nlh = name.size * PT * 1.22
+      const lastW = measure('bold')(name.lines[name.lines.length - 1], name.size)
+      const base = nameTop + nlh * name.lines.length - nlh * 0.25
+      icon.extLink(tx + lastW + 1.3, base - 0.15, name.size * PT * 0.72)
+      const widest = Math.max(...name.lines.map((l) => measure('bold')(l, name.size)), lastW + nameIcon(name.size))
+      link(tx, nameTop, widest, ty - nameTop, e.url)
+    }
     // Precio vigente en rojo (+ precio anterior tachado si hay oferta o promoción vigente)
     const py = ty + 5.4
     text(e.price, tx, py, { size: 13, style: 'bold', color: C.red })

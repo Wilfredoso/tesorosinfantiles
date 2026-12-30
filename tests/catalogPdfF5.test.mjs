@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { inflateSync } from 'node:zlib'
 import {
   sortCatalogProducts, whatsappDigits, whatsappChatUrl, whatsappPdfInfo, limitLines, wrapText, fitWhatsappFooter,
-  cardTailHeight, brandingFromSettings, nextPageOf, catalogEntry, buildCatalogPdf, DEFAULT_BRANDING,
+  cardTailHeight, brandingFromSettings, nextPageOf, prevPageOf, fitTextWithTrailing, catalogEntry, buildCatalogPdf, DEFAULT_BRANDING,
 } from '../src/lib/catalogPdf.js'
 import { catalogDescForSave, CATALOG_DESC_MAX } from '../src/lib/productDetails.js'
 import { validateCandidateFields, CATALOG_DESC_MAX as SERVER_MAX } from '../netlify/lib/meta/review.mjs'
@@ -120,9 +120,12 @@ test('buildCatalogPdf: A–Z, enlaces en cada página y bloques de WhatsApp / Ti
   assert.ok(at('\xe1rbol 1') < at('Bloques 2 5') && at('Bloques 2 5') < at('Bloques 10 4'), 'á junto a la a y «Bloques 2» antes que «Bloques 10»')
   assert.ok(at('nube 3') < at('\xd1and\xfa 2') && at('\xd1and\xfa 2') < at('Zapato 0'))
 
-  // F5b: «Página X de Y» → página siguiente completa (/Fit); la última vuelve a la 1
-  assert.equal(count(raw, '/Fit]'), 3)
-  assert.deepEqual([nextPageOf(1, 3), nextPageOf(2, 3), nextPageOf(3, 3)], [2, 3, 1])
+  // F5c: ‹ = anterior (no en la 1) y › = siguiente (no en la última), página completa (/Fit): 2 + 2 enlaces
+  assert.equal(count(raw, '/Fit]'), 4)
+  assert.deepEqual([prevPageOf(1, 3), prevPageOf(2, 3), prevPageOf(3, 3)], [null, 1, 2])
+  assert.deepEqual([nextPageOf(1, 3), nextPageOf(2, 3), nextPageOf(3, 3)], [2, 3, null])
+  assert.equal(prevPageOf(1, 1), null)
+  assert.equal(nextPageOf(1, 1), null)
   // Sin número ni «Tienda online»: no hay bloques ni enlaces de esos tipos
   const plain = await buildCatalogPdf(prods.slice(0, 3), { title: 'x', now: NOW, branding: brandingFromSettings({ catalog_pdf_store_text: '', whatsapp_number: '' }) })
   const rawPlain = pdfRaw(plain)
@@ -131,4 +134,24 @@ test('buildCatalogPdf: A–Z, enlaces en cada página y bloques de WhatsApp / Ti
   assert.ok(!pdfText(plain).includes('Pedidos al'))
   assert.equal(count(rawPlain, `${SITE}/producto/`), 3)
   assert.equal(count(rawPlain, '/Fit]'), 0, 'con una sola página el botón no lleva enlace')
+})
+
+test('F5c: el ↗ siempre entra al final de la última línea', () => {
+  const short = fitTextWithTrailing('Oso', 50, mono, { maxLines: 2, sizes: [10] }, 4)
+  assert.deepEqual(short.lines, ['Oso'])
+  // «aaaa bbbb» con ancho 45 (mono 10 pt = 5 mm por letra): entra en una línea, pero el ícono no → se reajusta
+  const tight = fitTextWithTrailing('aaaa bbbb', 45, mono, { maxLines: 2, sizes: [10] }, 4)
+  assert.deepEqual(tight.lines, ['aaaa', 'bbbb'])
+  const last = tight.lines[tight.lines.length - 1]
+  assert.ok(mono(last, tight.size) + 4 <= 45)
+})
+
+test('F5c: el verde se usa solo en WhatsApp', async () => {
+  const NOW = Date.parse('2026-12-29T18:00:00Z')
+  const prods = [{ id: 'a', name: 'Pelota', price: 10, stock: 1, images: [], condition: 'Nuevo' }]
+  const green = /0\.15 0\.83 0\.4 (rg|RG)/ // C.green [37, 211, 102] en el contenido del PDF
+  const withWa = pdfText(await buildCatalogPdf(prods, { title: 'x', now: NOW, branding: brandingFromSettings({ whatsapp_number: '59169413321' }) }))
+  const noWa = pdfText(await buildCatalogPdf(prods, { title: 'x', now: NOW, branding: brandingFromSettings({ whatsapp_number: '' }) }))
+  assert.ok(green.test(withWa), 'los botones de WhatsApp usan el verde')
+  assert.ok(!green.test(noWa), 'sin WhatsApp no aparece ningún verde')
 })
