@@ -7,6 +7,7 @@ import Layout from './components/Layout/Layout.jsx'
 import Home from './pages/Home.jsx'
 import Store from './pages/Store.jsx'
 import ProductDetail from './pages/ProductDetail.jsx'
+import ProductShortLink from './pages/ProductShortLink.jsx'
 import Cart from './pages/Cart.jsx'
 import Checkout from './pages/Checkout.jsx'
 import NotFound from './pages/NotFound.jsx'
@@ -35,6 +36,8 @@ export default function App() {
             <Route path="/" element={<Home />} />
             <Route path="/tienda" element={<Store />} />
             <Route path="/producto/:id" element={<ProductDetail />} />
+            {/* V7 · F7: enlace corto de los mensajes de WhatsApp */}
+            <Route path="/p/:code" element={<ProductShortLink />} />
             <Route path="/carrito" element={<Cart />} />
             <Route path="/pedido" element={<Checkout />} />
             <Route path="/privacidad" element={<Privacy />} />

@@ -12,3 +12,27 @@ export function getSiteUrl() {
 export function getProductUrl(productId) {
   return `${getSiteUrl()}/producto/${productId}`
 }
+
+// V7 · F7 — Enlace corto del producto para la primera línea de los mensajes de WhatsApp:
+// {sitio}/p/{8 primeros caracteres del id}. La página /p/… lleva a /producto/{id} y la función Edge
+// product-og arma la misma vista previa (foto y nombre). Sin migración: se busca por rango de uuid.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const SHORT_CODE_RE = /^[0-9a-f]{8}$/i
+
+export function shortProductCode(productId) {
+  const id = String(productId ?? '')
+  return UUID_RE.test(id) ? id.slice(0, 8).toLowerCase() : null
+}
+
+// Enlace corto; si el id no es un uuid válido, el enlace completo de siempre.
+export function getProductShortUrl(productId) {
+  const code = shortProductCode(productId)
+  return code ? `${getSiteUrl()}/p/${code}` : getProductUrl(productId)
+}
+
+// Límites del rango de ids que empiezan con el código (comparación de uuid en PostgreSQL).
+export function shortCodeRange(code) {
+  const c = String(code ?? '').toLowerCase()
+  if (!SHORT_CODE_RE.test(c)) return null
+  return { from: `${c}-0000-0000-0000-000000000000`, to: `${c}-ffff-ffff-ffff-ffffffffffff` }
+}

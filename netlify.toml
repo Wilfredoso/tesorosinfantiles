@@ -13,6 +13,11 @@
   function = "product-og"
   path = "/producto/*"
 
+# V7 · F7: enlace corto /p/{código} de los mensajes de WhatsApp (misma vista previa que /producto/{id})
+[[edge_functions]]
+  function = "product-og"
+  path = "/p/*"
+
 [[edge_functions]]
   function = "product-og"
   path = "/"

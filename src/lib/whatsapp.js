@@ -3,7 +3,7 @@
 // (store_settings); WHATSAPP_NUMBER es solo el respaldo si la configuración no carga.
 import { PICKUP_LOCATION_LABELS } from './checkoutOptions.js'
 import { formatProductAge } from './ageGroups.js'
-import { getProductUrl } from './siteUrl.js'
+import { getProductUrl, getProductShortUrl } from './siteUrl.js'
 import { getPricing, formatEndAt, formatPercent } from './pricing.js'
 
 export { getProductUrl }
@@ -32,6 +32,9 @@ export const WHATSAPP_CLOSING = '¿Le gustaría conocer algún otro detalle del 
 
 // Enlace público de un producto; null si la línea no tiene id (pedidos antiguos)
 const productUrlOf = (id) => (id ? getProductUrl(id) : null)
+// V7 · F7: la primera línea (la que arma la foto) usa el enlace corto; «Link del producto» del Nº 2 en adelante
+// sigue con el enlace completo.
+const productShortUrlOf = (id) => (id ? getProductShortUrl(id) : null)
 // Líneas de precio según oferta/promoción vigente (ver pricing.js). Nunca se inventa un descuento.
 function pricingLines(pricing) {
   const lines = []
@@ -62,7 +65,7 @@ function pricingLines(pricing) {
 // V7 · F6: sin «Hola, quiero información del producto:» ni el stock (el stock solo deja de ir en el mensaje)
 export function buildProductWhatsAppMessage(product, now = Date.now()) {
   const pricing = getPricing(product, now)
-  const url = productUrlOf(product.id)
+  const url = productShortUrlOf(product.id)
   return [
     ...(url ? [url] : []),
     [
@@ -111,7 +114,7 @@ function buildProductBlock(item, index) {
 // Enlace del Producto Nº 1 en la primera línea (vista previa con su foto)
 const firstProductUrl = (items) => {
   const first = items?.[0]
-  const url = first ? productUrlOf(first.id ?? first.product_id) : null
+  const url = first ? productShortUrlOf(first.id ?? first.product_id) : null
   return url ? [url] : []
 }
 
