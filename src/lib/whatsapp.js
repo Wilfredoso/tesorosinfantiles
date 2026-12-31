@@ -19,19 +19,19 @@ export function buildWhatsappLink(message, number = WHATSAPP_NUMBER) {
   return `https://wa.me/${number || WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`
 }
 
-const stockLabel = (stock) => {
-  const n = Number(stock) || 0
-  if (n <= 0) return 'Sin stock por el momento'
-  return n === 1 ? '1 unidad disponible' : `${n} unidades disponibles`
-}
-
 // V7 · FASE 1: «2 a 5 años», «Desde 1 año»… (edad mínima y máxima en meses)
 const ageLabel = (product) => formatProductAge(product) || 'No especificada'
 
 // ---------------------------------------------------------------------
 // Producto (tarjeta del catálogo y página de producto)
-// El enlace a la página pública va PRIMERO para que WhatsApp genere la vista previa.
+// El enlace a la página pública va PRIMERO para que WhatsApp genere la vista previa (foto).
+// V7 · F6: el enlace va solo en la primera línea, sin «Link del producto:» (WhatsApp no permite ocultarlo).
 // ---------------------------------------------------------------------
+// Cierre común de los 3 mensajes (V7 · F6)
+export const WHATSAPP_CLOSING = '¿Le gustaría conocer algún otro detalle del producto?\n"No dude en preguntarnos, estamos aquí para ayudarle."'
+
+// Enlace público de un producto; null si la línea no tiene id (pedidos antiguos)
+const productUrlOf = (id) => (id ? getProductUrl(id) : null)
 // Líneas de precio según oferta/promoción vigente (ver pricing.js). Nunca se inventa un descuento.
 function pricingLines(pricing) {
   const lines = []
@@ -59,33 +59,36 @@ function pricingLines(pricing) {
   return lines
 }
 
+// V7 · F6: sin «Hola, quiero información del producto:» ni el stock (el stock solo deja de ir en el mensaje)
 export function buildProductWhatsAppMessage(product, now = Date.now()) {
   const pricing = getPricing(product, now)
+  const url = productUrlOf(product.id)
   return [
-    `Link del producto:\n${getProductUrl(product.id)}`,
-    'Hola, quiero información del producto:',
+    ...(url ? [url] : []),
     [
       `Nombre del producto: ${product.name}`,
       ...(pricing.badgeCondition ? [`Condición: ${pricing.badgeCondition}`] : []),
       ...pricingLines(pricing),
       `Edad recomendada: ${ageLabel(product)}`,
-      `Stock: ${stockLabel(product.stock)}`,
     ].join('\n'),
+    WHATSAPP_CLOSING,
   ].join('\n\n')
 }
 
 // ---------------------------------------------------------------------
 // Bloque de un producto: mismo formato en Carrito y en Finalizar pedido
 // ---------------------------------------------------------------------
+// V7 · F6: «Producto Nº X» encabeza cada bloque. El Producto Nº 1 no muestra «Link del producto» (su enlace
+// va al principio del mensaje, para la foto); del Nº 2 en adelante: «Link del producto:», el enlace y una línea
+// en blanco antes de los datos.
 function buildProductBlock(item, index) {
   const n = index + 1
   const quantity = Number(item.quantity) || 0
   const unit = Number(item.price) || 0
-  const lines = [
-    `Link del producto:\n${getProductUrl(item.id ?? item.product_id)}`,
-    `Producto Nº ${n}`,
-    `Nombre del producto: ${item.name}`,
-  ]
+  const url = productUrlOf(item.id ?? item.product_id)
+  const lines = [`Producto Nº ${n}`]
+  if (n > 1 && url) lines.push(`Link del producto:\n${url}\n`)
+  lines.push(`Nombre del producto: ${item.name}`)
   if (item.condition) lines.push(`Condición: ${item.condition}`)
   if (item.variant) lines.push(`Variante: ${item.variant}`)
   // Oferta/promoción: precio habitual y descripción (el precio unitario ya es el vigente)
@@ -105,12 +108,21 @@ function buildProductBlock(item, index) {
   return lines.join('\n')
 }
 
+// Enlace del Producto Nº 1 en la primera línea (vista previa con su foto)
+const firstProductUrl = (items) => {
+  const first = items?.[0]
+  const url = first ? productUrlOf(first.id ?? first.product_id) : null
+  return url ? [url] : []
+}
+
+// V7 · F6: sin «Hola, estoy interesado en estos productos de TESOROS INFANTILES:»; cierre bajo el TOTAL
 export function buildCartWhatsAppMessage(items, total) {
   return [
+    ...firstProductUrl(items),
     'SOLICITUD DESDE CARRITO DE COMPRA:',
-    'Hola, estoy interesado en estos productos de TESOROS INFANTILES:',
     ...items.map(buildProductBlock),
     `💰 TOTAL: ${formatBs(total)}`,
+    WHATSAPP_CLOSING,
   ].join('\n\n')
 }
 
@@ -146,14 +158,17 @@ function buildDeliveryLines(form, store = {}) {
   return lines
 }
 
+// V7 · F6: sin «Hola, quiero realizar un pedido…» ni «Productos:»; «Datos de envío:» o «Datos de retiro:»
+// antes del método de entrega; cierre bajo el TOTAL
 export function buildOrderWhatsAppMessage(form, items, total, store = {}) {
+  const deliveryTitle = form.deliveryMethod === 'pickup' ? 'Datos de retiro:' : 'Datos de envío:'
   return [
-    'Hola, quiero realizar un pedido de TESOROS INFANTILES:',
+    ...firstProductUrl(items),
     [`Cliente: ${form.firstName} ${form.lastName}`, `Celular: ${form.phone}`].join('\n'),
-    [...buildDeliveryLines(form, store), `Notas: ${form.notes || 'Ninguna'}`].join('\n'),
-    'Productos:',
+    [deliveryTitle, ...buildDeliveryLines(form, store), `Notas: ${form.notes || 'Ninguna'}`].join('\n'),
     ...items.map(buildProductBlock),
     `💰 TOTAL: ${formatBs(total)}`,
+    WHATSAPP_CLOSING,
   ].join('\n\n')
 }
 

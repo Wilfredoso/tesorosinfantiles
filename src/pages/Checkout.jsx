@@ -212,8 +212,8 @@ export default function Checkout() {
   const isDelivery = form.deliveryMethod === DELIVERY_METHODS.DELIVERY
 
   return (
-    <div className="container-page py-10">
-      <h1 className="font-display font-bold text-3xl mb-8">Finalizar pedido</h1>
+    <div className="container-page py-6 sm:py-10">
+      <h1 className="font-display font-bold text-2xl sm:text-3xl mb-6 sm:mb-8">Finalizar pedido</h1>
 
       <CartNotice
         changes={reval.changes}
@@ -222,8 +222,11 @@ export default function Checkout() {
         onDismiss={reval.dismiss}
       />
 
-      <div className="grid md:grid-cols-[1fr_320px] gap-8">
-        <form ref={formRef} onSubmit={handleSubmit} noValidate className="card p-6 space-y-6" aria-busy={submitting}>
+      {/* V7 · F6: columnas que nunca superan el ancho de la pantalla (antes un nombre largo del resumen ensanchaba
+          la página en el celular y el encabezado y el pie quedaban cortados). Una columna en celular y tablet;
+          formulario + resumen fijo desde 1024 px. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-8">
+        <form ref={formRef} onSubmit={handleSubmit} noValidate className="card min-w-0 p-4 sm:p-6 space-y-6" aria-busy={submitting}>
           {/* Primer campo: Método de entrega, con "Retiro en Tienda" por defecto */}
           <DeliveryMethodSelector value={form.deliveryMethod} onChange={(v) => setField('deliveryMethod', v)} />
 
@@ -298,7 +301,7 @@ export default function Checkout() {
               />
 
               {form.addressType === ADDRESS_TYPES.CERCADO && (
-                <div className="space-y-5 pl-4 border-l-2 border-coral-100">
+                <div className="space-y-5 pl-3 sm:pl-4 border-l-2 border-coral-100">
                   <DeliveryMediumSelector
                     value={form.deliveryMedium}
                     onChange={(v) => setField('deliveryMedium', v)}
@@ -323,7 +326,7 @@ export default function Checkout() {
               )}
 
               {form.addressType === ADDRESS_TYPES.PROVINCIA && (
-                <div className="grid sm:grid-cols-2 gap-4 pl-4 border-l-2 border-coral-100">
+                <div className="grid sm:grid-cols-2 gap-4 pl-3 sm:pl-4 border-l-2 border-coral-100">
                   <FormField id="co-carrierCompany" label="Empresa o Línea de Transporte" error={err('carrierCompany')} required>
                     {(a11y) => (
                       <input
@@ -368,7 +371,7 @@ export default function Checkout() {
               {form.pickupLocation === 'en-tienda' && <StorePickupInfo />}
 
               {form.pickupLocation === 'otro' && (
-                <div className="pl-4 border-l-2 border-coral-100">
+                <div className="pl-3 sm:pl-4 border-l-2 border-coral-100">
                   <FormField
                     id="co-pickupAddressToConfirm"
                     label="Dirección de entrega a confirmar"
@@ -446,13 +449,13 @@ export default function Checkout() {
           </div>
         </form>
 
-        <aside className="card p-6 h-fit space-y-4">
+        <aside className="card min-w-0 p-4 sm:p-6 h-fit space-y-4 lg:sticky lg:top-24">
           <h2 className="font-display font-semibold text-lg">Resumen del pedido</h2>
           <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
             {items.map((item) => (
               <div key={`${item.id}-${item.variant}`} className="flex justify-between items-start gap-3 text-sm">
                 <div className="min-w-0">
-                  <p className="text-ink/70 truncate">
+                  <p className="text-ink/70 line-clamp-2 break-words">
                     {item.name}
                     {item.variant ? ` (${item.variant})` : ''} x{item.quantity}
                   </p>
