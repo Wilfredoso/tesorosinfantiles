@@ -1,27 +1,14 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { MessageCircle, Instagram, Facebook, Youtube, MapPin } from 'lucide-react'
+import { MessageCircle, MapPin } from 'lucide-react'
 import Logo from '../UI/Logo.jsx'
+// V7 · F8: redes sociales compartidas con la cabecera (mismo orden y aspecto de siempre en el pie)
+import { SOCIAL_NETWORKS } from '../UI/SocialIcons.jsx'
 import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
 import { formatWhatsappDisplay, buildMapsLink } from '../../lib/storeSettings.js'
 import { useCategories } from '../../hooks/useProducts.js'
 import { categorySlug } from '../../lib/categories.js'
 
-// Icono de TikTok (lucide no lo incluye)
-function TikTokIcon({ size = 16, ...props }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
-    </svg>
-  )
-}
-
-const SOCIAL_NETWORKS = [
-  { key: 'social_facebook_url',  label: 'Facebook',  Icon: Facebook },
-  { key: 'social_instagram_url', label: 'Instagram', Icon: Instagram },
-  { key: 'social_tiktok_url',    label: 'TikTok',    Icon: TikTokIcon },
-  { key: 'social_youtube_url',   label: 'YouTube',   Icon: Youtube },
-]
 
 export default function Footer() {
   const { settings } = useStoreSettings()

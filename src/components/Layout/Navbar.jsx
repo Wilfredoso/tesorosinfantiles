@@ -4,6 +4,8 @@ import { Menu, X, Search } from 'lucide-react'
 import CartIcon from '../UI/CartIcon.jsx'
 import Logo from '../UI/Logo.jsx'
 import { useCart } from '../../context/CartContext.jsx'
+import { useStoreSettings } from '../../context/StoreSettingsContext.jsx'
+import { HeaderSocialLinks, configuredSocials, HEADER_SOCIAL_ORDER } from '../UI/SocialIcons.jsx'
 
 // V5-8: NavLink marca la página actual (naranja + subrayado, y aria-current="page").
 // `end`: «Inicio» solo en «/» exacto (no en todas las rutas) y «Tienda» solo en /tienda.
@@ -17,6 +19,12 @@ export default function Navbar() {
   const [search, setSearch] = useState('')
   const { totalItems } = useCart()
   const navigate = useNavigate()
+  // V7 · F8: redes con enlace en Configuración → Tienda → Redes sociales (Facebook, TikTok, YouTube, Instagram)
+  const { settings } = useStoreSettings()
+  const socials = configuredSocials(settings, HEADER_SOCIAL_ORDER)
+  const hasSocials = socials.length > 0
+  // Con 3 o 4 redes no entran junto al texto en celulares de menos de 375 px: ahí se ve solo el carrito y su número
+  const compactCart = socials.length >= 3
 
   const handleSearch = (e) => {
     e.preventDefault()
@@ -26,7 +34,8 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 bg-navy-500">
-      <div className="container-page flex items-center gap-4 h-16">
+      {/* V7 · F8: en celular, separación de 8 px (antes 16) para que entren los iconos de redes */}
+      <div className={`container-page flex items-center h-16 ${hasSocials ? 'gap-2 sm:gap-4' : 'gap-4'}`}>
         <Logo light />
 
         <nav className="hidden md:flex items-center gap-6 ml-6">
@@ -46,7 +55,10 @@ export default function Navbar() {
           ))}
         </nav>
 
-        <form onSubmit={handleSearch} className="hidden sm:flex flex-1 max-w-xs ml-auto relative">
+        {/* V7 · F8: escritorio y tablet — iconos de redes justo antes de «Buscar productos…» */}
+        <HeaderSocialLinks socials={socials} size={32} className="hidden sm:flex ml-auto" testId="header-socials" />
+
+        <form onSubmit={handleSearch} className={`hidden sm:flex flex-1 max-w-xs relative ${hasSocials ? '' : 'ml-auto'}`}>
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -70,7 +82,8 @@ export default function Navbar() {
               </span>
             )}
           </span>
-          <span className="text-sm font-semibold">Ver Carrito</span>
+          {/* V7 · F8: en celulares angostos (menos de 375 px) con 3 o 4 redes, solo el carrito y su número */}
+          <span className={`text-sm font-semibold ${compactCart ? 'max-[374px]:hidden' : ''}`}>Ver Carrito</span>
         </Link>
 
         <button
@@ -80,6 +93,9 @@ export default function Navbar() {
         >
           {open ? <X size={20} /> : <Menu size={20} />}
         </button>
+
+        {/* V7 · F8: celular — iconos de redes después del menú, alineados a la derecha */}
+        <HeaderSocialLinks socials={socials} size={26} className="sm:hidden ml-auto" testId="header-socials-mobile" />
       </div>
 
       {open && (

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import toast from 'react-hot-toast'
 import { X } from 'lucide-react'
+import { toCompatibleImage } from '../../lib/imageCompat.js'
 import { supabase } from '../../lib/supabase.js'
 import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
 import { releaseProductImages, removedImages } from '../../lib/productImages.js'
@@ -89,7 +90,15 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
 
     setUploading(true)
     const uploaded = []
-    for (const file of files) {
+    for (const picked of files) {
+      // V7 · F8: AVIF → WebP (iPhone con iOS 15 no muestra AVIF)
+      let file
+      try {
+        file = await toCompatibleImage(picked)
+      } catch (err) {
+        toast.error(err.message || `No se pudo preparar ${picked.name}`)
+        continue
+      }
       // V7-M5f: Storage rechaza tildes, «ñ» y emojis en el nombre («Fábulas_de_Granja.png» → 400 InvalidKey)
       const path = storagePathFor('products', file.name)
       const { error } = await supabase.storage.from('product-images').upload(path, file)

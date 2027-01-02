@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import toast from 'react-hot-toast'
 import { X, Upload } from 'lucide-react'
+import { toCompatibleImage } from '../../lib/imageCompat.js'
 import { supabase } from '../../lib/supabase.js'
 import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
 import Modal from '../UI/Modal.jsx'
@@ -20,9 +21,19 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
   const handleChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }))
 
   const handleUpload = async (e) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const picked = e.target.files?.[0]
+    if (!picked) return
     setUploading(true)
+    // V7 · F8: AVIF → WebP (iPhone con iOS 15 no muestra AVIF)
+    let file
+    try {
+      file = await toCompatibleImage(picked)
+    } catch (err) {
+      toast.error(err.message || 'No se pudo preparar la imagen')
+      setUploading(false)
+      e.target.value = ''
+      return
+    }
     // V7-M5f: Storage rechaza tildes, «ñ» y emojis en el nombre del archivo
     const path = storagePathFor('categories', file.name)
     const { error } = await supabase.storage.from('product-images').upload(path, file)
