@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import toast from 'react-hot-toast'
-import { X, Upload } from 'lucide-react'
+import { X, Upload, Trash2 } from 'lucide-react'
 import { toCompatibleImage } from '../../lib/imageCompat.js'
+import { categoryImagesToRelease, releaseCategoryImages } from '../../lib/categoryImages.js'
 import { supabase } from '../../lib/supabase.js'
 import { storagePathFor, uploadErrorReason } from '../../lib/storageNames.js'
 import Modal from '../UI/Modal.jsx'
@@ -14,7 +15,10 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
   })
   // Una categoría nueva nace activa; al editar se respeta su estado actual
   const [isActive, setIsActive] = useState(category ? category.is_active !== false : true)
-  const [imageUrl, setImageUrl] = useState(category?.image_url || '')
+  const originalImage = category?.image_url || ''
+  const [imageUrl, setImageUrl] = useState(originalImage)
+  // V7 · F9: fotos subidas en esta ventana (las que no quedan elegidas se borran al guardar o cancelar)
+  const [sessionUploads, setSessionUploads] = useState([])
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -28,6 +32,7 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
     let file
     try {
       file = await toCompatibleImage(picked)
+      if (file !== picked) toast.success(`Imagen convertida a ${file.name.split('.').pop().toUpperCase()} para que se vea en todos los celulares`)
     } catch (err) {
       toast.error(err.message || 'No se pudo preparar la imagen')
       setUploading(false)
@@ -42,8 +47,21 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
     } else {
       const { data } = supabase.storage.from('product-images').getPublicUrl(path)
       setImageUrl(data.publicUrl)
+      setSessionUploads((prev) => [...prev, data.publicUrl])
     }
     setUploading(false)
+    e.target.value = ''
+  }
+
+  // V7 · F9: quitar la foto (se guarda sin foto y el archivo se borra de Supabase al guardar)
+  const removeImage = () => setImageUrl('')
+
+  // Cancelar / cerrar: lo guardado no cambia; solo se borran las fotos subidas en esta ventana
+  const handleClose = () => {
+    if (saving) return
+    const unused = categoryImagesToRelease({ before: '', after: originalImage, uploads: sessionUploads })
+    if (unused.length) releaseCategoryImages(unused, { exceptId: category?.id ?? null })
+    onClose()
   }
 
   const handleSubmit = async (e) => {
@@ -71,18 +89,25 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
       return
     }
     toast.success(isEditing ? 'Categoría actualizada' : 'Categoría creada')
+    // V7 · F9: borrar de Supabase la foto anterior (quitada o reemplazada) y las subidas descartadas,
+    // solo si ninguna otra categoría las usa
+    const toRelease = categoryImagesToRelease({ before: originalImage, after: imageUrl, uploads: sessionUploads })
+    if (toRelease.length) {
+      const res = await releaseCategoryImages(toRelease, { exceptId: category?.id ?? null })
+      if (res.failed > 0) toast.error('La categoría se guardó, pero no se pudo borrar la foto anterior de Supabase')
+    }
     onSaved()
   }
 
   return (
-    <Modal onClose={onClose} labelledBy="category-form-title" size="max-w-md" dismissible={!saving}>
+    <Modal onClose={handleClose} labelledBy="category-form-title" size="max-w-md" dismissible={!saving}>
       <div className="flex items-center justify-between mb-5">
         <h2 id="category-form-title" className="font-display font-bold text-xl">
           {isEditing ? 'Editar categoría' : 'Nueva categoría'}
         </h2>
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Cerrar"
           className="h-8 w-8 flex items-center justify-center rounded-full hover:bg-ink/5"
         >
@@ -103,7 +128,21 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
           <span className="text-sm font-semibold mb-2 block">Imagen</span>
           <div className="flex items-center gap-3">
             {imageUrl && (
-              <img src={imageUrl} alt="Imagen actual de la categoría" className="h-16 w-16 rounded-xl object-cover" />
+              <div className="relative h-16 w-16 shrink-0">
+                <img src={imageUrl} alt="Imagen actual de la categoría" className="h-16 w-16 rounded-xl object-cover" />
+                {/* V7 · F9: quitar la foto */}
+                <button
+                  type="button"
+                  onClick={removeImage}
+                  disabled={uploading || saving}
+                  aria-label="Quitar foto"
+                  title="Quitar foto"
+                  className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-white text-red-600 shadow ring-1 ring-ink/10 transition hover:bg-red-50 disabled:opacity-50"
+                  data-testid="category-remove-image"
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                </button>
+              </div>
             )}
             <label className="h-16 w-16 rounded-xl border-2 border-dashed border-ink/20 flex items-center justify-center cursor-pointer hover:border-coral-400 focus-within:border-coral-400 transition">
               <Upload size={18} className="text-ink/40" aria-hidden="true" />
@@ -112,6 +151,11 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
             </label>
           </div>
           {uploading && <p className="text-xs text-ink/40 mt-1">Subiendo…</p>}
+          {!uploading && originalImage && imageUrl !== originalImage && (
+            <p className="text-xs text-ink/50 mt-1" data-testid="category-image-note">
+              {imageUrl ? 'La foto anterior se borrará de Supabase al guardar.' : 'Sin foto: se borrará de Supabase al guardar. En la tienda se verá el ícono de la categoría.'}
+            </p>
+          )}
         </div>
 
         <label className="flex items-start gap-3 rounded-2xl border-2 border-ink/10 p-3 cursor-pointer">
@@ -131,7 +175,7 @@ export default function CategoryFormModal({ category, onClose, onSaved }) {
         </label>
 
         <div className="flex gap-3 pt-2">
-          <button type="button" onClick={onClose} disabled={saving} className="btn-secondary flex-1">Cancelar</button>
+          <button type="button" onClick={handleClose} disabled={saving} className="btn-secondary flex-1">Cancelar</button>
           <button type="submit" disabled={saving || uploading} className="btn-primary flex-1">
             {saving ? 'Guardando…' : 'Guardar'}
           </button>

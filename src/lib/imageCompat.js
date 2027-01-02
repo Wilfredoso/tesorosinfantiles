@@ -7,6 +7,24 @@
 
 export const WEBP_QUALITY = 0.9
 
+// V7 · F9: ¿los primeros bytes son de un AVIF? (caja «ftyp» con marca avif/avis)
+export function isAvifHeader(bytes) {
+  if (!bytes || bytes.length < 12) return false
+  const ascii = (a, b) => String.fromCharCode(...bytes.slice(a, b))
+  return ascii(4, 8) === 'ftyp' && ['avif', 'avis'].includes(ascii(8, 12))
+}
+
+async function readHeader(file) {
+  try {
+    if (typeof file?.slice !== 'function') return null
+    const part = file.slice(0, 12)
+    const buf = typeof part.arrayBuffer === 'function' ? await part.arrayBuffer() : null
+    return buf ? Array.from(new Uint8Array(buf)) : null
+  } catch {
+    return null
+  }
+}
+
 // ¿Hay que convertir este archivo? (AVIF por tipo o por extensión)
 export function needsConversion(file) {
   const type = String(file?.type || '').toLowerCase()
@@ -46,8 +64,13 @@ const toBlob = (canvas, type, quality) => new Promise((resolve) => canvas.toBlob
 
 // Devuelve un File listo para subir: el mismo si no hace falta convertirlo; si no, WebP (o JPG).
 // Si el navegador no puede abrir la imagen, lanza ImageConversionError con un mensaje para el administrador.
+// V7 · F9: también se reconoce un AVIF por su contenido (p. ej. un «.jpg» que en realidad es AVIF).
+export async function isAvifFile(file) {
+  return needsConversion(file) || isAvifHeader(await readHeader(file))
+}
+
 export async function toCompatibleImage(file) {
-  if (!needsConversion(file)) return file
+  if (!(await isAvifFile(file))) return file
   let source
   try {
     source = await decode(file)

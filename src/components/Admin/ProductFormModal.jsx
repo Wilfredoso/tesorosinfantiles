@@ -95,6 +95,7 @@ export default function ProductFormModal({ product, categories, onClose, onSaved
       let file
       try {
         file = await toCompatibleImage(picked)
+        if (file !== picked) toast.success(`${picked.name}: convertida a ${file.name.split('.').pop().toUpperCase()} para que se vea en todos los celulares`)
       } catch (err) {
         toast.error(err.message || `No se pudo preparar ${picked.name}`)
         continue
